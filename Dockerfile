@@ -16,7 +16,7 @@ RUN ./gradlew dependencies --no-daemon
 
 # Copiamos el código fuente y compilamos
 COPY src/ src/
-RUN ./gradlew clean build -x test --no-daemon
+RUN ./gradlew clean bootJar -x test --no-daemon
 
 # Etapa de ejecución
 FROM eclipse-temurin:21-jre-jammy
@@ -28,5 +28,5 @@ COPY --from=build /app/build/libs/*.jar app.jar
 # Exponemos el puerto (por defecto Spring Boot usa el 8080)
 EXPOSE 8080
 
-# Comando para ejecutar la aplicación
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Comando para ejecutar la aplicación (limita heap al 75% de RAM del contenedor en Render)
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]
