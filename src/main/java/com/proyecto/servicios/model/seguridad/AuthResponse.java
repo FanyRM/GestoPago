@@ -12,7 +12,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public class AuthResponse extends GenericResponse {
+public class AuthResponse extends GenericResponse<Void> {
 
     private String token;
     private String tipoToken = "Bearer";

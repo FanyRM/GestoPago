@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public class UsuarioResponse extends GenericResponse {
+public class UsuarioResponse extends GenericResponse<Void> {
 
     private Long id;
     private Long clienteId;

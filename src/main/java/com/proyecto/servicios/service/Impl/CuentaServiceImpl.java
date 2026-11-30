@@ -13,7 +13,9 @@ import com.proyecto.servicios.repositorys.gestopago.TransaccionServicioRepositor
 import com.proyecto.servicios.repositorys.sf.CuentaRepository;
 import com.proyecto.servicios.security.AuthenticatedUserService;
 import com.proyecto.servicios.service.CuentaService;
+import com.proyecto.servicios.service.EmailService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +33,7 @@ public class CuentaServiceImpl implements CuentaService {
     private final CuentaMapper cuentaMapper;
     private final AuthenticatedUserService authenticatedUserService;
     private final TransaccionServicioRepository transaccionServicioRepository;
+    private EmailService emailService;
 
     public CuentaServiceImpl(
             CuentaRepository cuentaRepository,
@@ -41,6 +44,11 @@ public class CuentaServiceImpl implements CuentaService {
         this.cuentaMapper = cuentaMapper;
         this.authenticatedUserService = authenticatedUserService;
         this.transaccionServicioRepository = transaccionServicioRepository;
+    }
+
+    @Autowired(required = false)
+    public void setEmailService(EmailService emailService) {
+        this.emailService = emailService;
     }
 
     @Override
@@ -144,6 +152,14 @@ public class CuentaServiceImpl implements CuentaService {
         cuenta.setFechaRevision(LocalDateTime.now(ZoneId.systemDefault()));
 
         Cuenta actualizada = cuentaRepository.save(cuenta);
+        if (emailService != null && actualizada.getCliente() != null
+                && actualizada.getCliente().getCorreoElectronico() != null) {
+            emailService.enviarNotificacionDictamenCuenta(
+                    actualizada.getCliente().getCorreoElectronico(),
+                    actualizada.getNumeroCuenta(),
+                    actualizada.getEstatus().name(),
+                    actualizada.getObservacionRevision());
+        }
         return cuentaMapper.toResponse(actualizada);
     }
 

@@ -14,7 +14,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public class UsuarioBusquedaResponse extends GenericResponse {
+public class UsuarioBusquedaResponse extends GenericResponse<Void> {
 
     private List<UsuarioResponse> usuarios;
 }

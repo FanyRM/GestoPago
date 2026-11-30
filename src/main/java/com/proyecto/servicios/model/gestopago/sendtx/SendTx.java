@@ -37,7 +37,7 @@ public class SendTx {
     private String horaLocal;
 
     @Size(max = 100, message = "La referencia debe tener maximo 100 caracteres")
-    @Pattern(regexp = "^[a-zA-Z0-9\\-]*$", message = "La referencia solo debe contener letras, numeros y guiones")
+    @Pattern(regexp = "^[a-zA-Z0-9\\-_./]*$", message = "La referencia solo debe contener letras, numeros, guiones, puntos o diagonales")
     private String referencia;
 
     @NotNull(message = "El campo Monto no debe ir vacio")

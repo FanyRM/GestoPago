@@ -1,13 +1,16 @@
 package com.proyecto.servicios.model.gestopago.catalogo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.xml.bind.annotation.XmlAccessType;
 import jakarta.xml.bind.annotation.XmlAccessorType;
 import jakarta.xml.bind.annotation.XmlAttribute;
 import jakarta.xml.bind.annotation.XmlElement;
+import jakarta.xml.bind.annotation.XmlTransient;
 import lombok.Data;
 
 @Data
 @XmlAccessorType(XmlAccessType.FIELD)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class ProductoXml {
 
     @XmlAttribute(name = "servicio")
@@ -42,4 +45,7 @@ public class ProductoXml {
 
     @XmlElement(name = "legend")
     private String legend;
+
+    @XmlTransient
+    private String logoUrl;
 }

@@ -73,11 +73,18 @@ public class Usuario {
     @Column(name = "totp_ultimo_paso")
     private Long totpUltimoPaso;
 
+    @Column(name = "pin_transaccional_hash", length = 255)
+    private String pinTransaccionalHash;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
+
+    public boolean tienePinConfigurado() {
+        return this.pinTransaccionalHash != null && !this.pinTransaccionalHash.isBlank();
+    }
 
     public void incrementarTokenVersion() {
         this.tokenVersion = (this.tokenVersion == null ? 0L : this.tokenVersion) + 1L;

@@ -2,11 +2,15 @@ package com.proyecto.servicios.service.Impl;
 
 import com.proyecto.servicios.entity.seguridad.Usuario;
 import com.proyecto.servicios.exception.CuentaBloqueadaException;
+import com.proyecto.servicios.exception.ReglaNegocioException;
+import com.proyecto.servicios.exception.ResourceNotFoundException;
 import com.proyecto.servicios.model.PageResponse;
 import com.proyecto.servicios.model.seguridad.AuditoriaLoginResponse;
 import com.proyecto.servicios.model.seguridad.AuthResponse;
 import com.proyecto.servicios.model.seguridad.ClientMetadata;
 import com.proyecto.servicios.model.seguridad.LoginRequest;
+import com.proyecto.servicios.model.seguridad.PinCambioRequest;
+import com.proyecto.servicios.model.seguridad.PinConfiguracionRequest;
 import com.proyecto.servicios.model.seguridad.RefreshTokenRequest;
 import com.proyecto.servicios.model.seguridad.TotpVerificationRequest;
 import com.proyecto.servicios.repositorys.seguridad.UsuarioRepository;
@@ -178,6 +182,114 @@ public class AuthServiceImpl implements AuthService {
     @Transactional(readOnly = true)
     public PageResponse<AuditoriaLoginResponse> consultarAuditoria(String correo, Pageable pageable) {
         return loginAuditService.consultarAuditoria(correo, pageable);
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> enviarOtpCorreo(String challengeToken, ClientMetadata metadata) {
+        ClientMetadata meta = normalizarMetadata(metadata);
+        loginRateLimiter.verificarYRegistrarIntento(meta.ipOrigen(), null);
+
+        String correoEnmascarado = mfaService.enviarOtpPorCorreo(challengeToken);
+        Usuario usuario = mfaService.buscarUsuarioPorChallengeToken(challengeToken).orElse(null);
+        String correo = usuario != null ? usuario.getCorreo() : CORREO_DESCONOCIDO;
+        loginAuditService.registrarEvento(
+                usuario, correo, LoginAuditService.EVENTO_OTP_EMAIL_ENVIADO, true, meta,
+                "Codigo OTP 2FA enviado al correo registrado");
+
+        Map<String, Object> respuesta = new HashMap<>();
+        respuesta.put("correoEnmascarado", correoEnmascarado);
+        respuesta.put("mensaje", "Codigo de seguridad enviado a " + correoEnmascarado);
+        return respuesta;
+    }
+
+    @Override
+    @Transactional
+    public void resetear2faPorAdmin(String correoUsuario, ClientMetadata metadata) {
+        ClientMetadata meta = normalizarMetadata(metadata);
+        String correoNorm = normalizarCorreo(correoUsuario);
+        if (correoNorm.isEmpty()) {
+            throw new ReglaNegocioException("El correo del usuario es obligatorio.");
+        }
+        Usuario usuario = usuarioRepository.findWithClienteByCorreo(correoNorm)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con correo: " + correoNorm));
+
+        mfaService.resetearTotpPorAdmin(usuario);
+        refreshTokenService.revocarTodasLasSesiones(usuario.getId());
+        usuario.incrementarTokenVersion();
+        usuarioRepository.save(usuario);
+
+        loginAuditService.registrarEvento(
+                usuario, usuario.getCorreo(), LoginAuditService.EVENTO_RESET_2FA_ADMIN, true, meta,
+                "Restablecimiento administrativo de dispositivo 2FA TOTP");
+    }
+
+    @Override
+    @Transactional
+    public void configurarPinTransaccional(PinConfiguracionRequest request, ClientMetadata metadata) {
+        ClientMetadata meta = normalizarMetadata(metadata);
+        Usuario usuario = obtenerUsuarioSesionActiva();
+        if (request == null || request.getPin() == null || !request.getPin().trim().matches("^\\d{4}$")) {
+            throw new ReglaNegocioException("El PIN transaccional debe tener exactamente 4 digitos numericos.");
+        }
+
+        if (usuario.tienePinConfigurado()) {
+            if (!tieneTexto(request.getPassword()) || !passwordEncoder.matches(request.getPassword(), usuario.getPasswordHash())) {
+                throw new BadCredentialsException("Para actualizar un PIN existente debe proporcionar su contrasena actual valida.");
+            }
+        }
+
+        usuario.setPinTransaccionalHash(passwordEncoder.encode(request.getPin().trim()));
+        usuarioRepository.save(usuario);
+        loginAuditService.registrarEvento(
+                usuario, usuario.getCorreo(), LoginAuditService.EVENTO_PIN_ACTUALIZADO, true, meta,
+                "Configuracion de PIN transaccional de 4 digitos");
+    }
+
+    @Override
+    @Transactional
+    public void cambiarPinConSeguridad(PinCambioRequest request, ClientMetadata metadata) {
+        ClientMetadata meta = normalizarMetadata(metadata);
+        Usuario usuario = obtenerUsuarioSesionActiva();
+        if (request == null || !tieneTexto(request.getPassword())
+                || !passwordEncoder.matches(request.getPassword(), usuario.getPasswordHash())) {
+            throw new BadCredentialsException("Contrasena de acceso incorrecta.");
+        }
+        if (!tieneTexto(request.getNuevoPin()) || !request.getNuevoPin().trim().matches("^\\d{4}$")) {
+            throw new ReglaNegocioException("El nuevo PIN debe tener exactamente 4 digitos numericos.");
+        }
+
+        mfaService.validarCodigoDirectoEnLogin(usuario, request.getCodigoTotp());
+        usuario.setPinTransaccionalHash(passwordEncoder.encode(request.getNuevoPin().trim()));
+        usuarioRepository.save(usuario);
+        loginAuditService.registrarEvento(
+                usuario, usuario.getCorreo(), LoginAuditService.EVENTO_PIN_ACTUALIZADO, true, meta,
+                "Cambio de PIN transaccional verificado con contrasena y 2FA");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> verificarSesionActual() {
+        Usuario usuario = obtenerUsuarioSesionActiva();
+        Map<String, Object> estado = new HashMap<>();
+        estado.put("correo", usuario.getCorreo());
+        estado.put("rol", usuario.getRol());
+        estado.put("activo", usuario.isActivo());
+        estado.put("totpHabilitado", usuario.isTotpHabilitado());
+        estado.put("tienePin", usuario.tienePinConfigurado());
+        estado.put("clienteId", obtenerClienteId(usuario));
+        estado.put("mensaje", "Sesion activa y valida");
+        return estado;
+    }
+
+    private Usuario obtenerUsuarioSesionActiva() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+            throw new InsufficientAuthenticationException("Se requiere una sesion autenticada.");
+        }
+        String correo = normalizarCorreo(auth.getName());
+        return usuarioRepository.findWithClienteByCorreo(correo)
+                .orElseThrow(() -> new InsufficientAuthenticationException("Usuario autenticado no encontrado."));
     }
 
     private AuthResponse ejecutarLogin(LoginRequest request, ClientMetadata metadata) {

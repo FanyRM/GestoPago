@@ -7,7 +7,9 @@ import com.proyecto.servicios.model.seguridad.ClientMetadata;
 import com.proyecto.servicios.repositorys.seguridad.MfaChallengeRepository;
 import com.proyecto.servicios.repositorys.seguridad.UsuarioRepository;
 import com.proyecto.servicios.security.TotpService;
+import com.proyecto.servicios.service.EmailService;
 import com.proyecto.servicios.service.EncryptionHelper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.HexFormat;
@@ -34,6 +37,8 @@ public class MfaService {
     private final EncryptionHelper encryptionHelper;
     private final MfaChallengeRepository mfaChallengeRepository;
     private final UsuarioRepository usuarioRepository;
+    private final SecureRandom secureRandom = new SecureRandom();
+    private EmailService emailService;
 
     @Value("${app.auth.totp.challenge-minutes:5}")
     private long challengeMinutes = 5L;
@@ -50,6 +55,11 @@ public class MfaService {
         this.encryptionHelper = encryptionHelper;
         this.mfaChallengeRepository = mfaChallengeRepository;
         this.usuarioRepository = usuarioRepository;
+    }
+
+    @Autowired(required = false)
+    public void setEmailService(EmailService emailService) {
+        this.emailService = emailService;
     }
 
     public record ChallengeInitResult(
@@ -118,13 +128,88 @@ public class MfaService {
 
         String secret = descifrarSecretoTotp(usuario.getTotpSecretEnc());
         Optional<Long> pasoValido = verificarPasoTotp(secret, codigoTotp, usuario.getTotpUltimoPaso());
-        if (pasoValido.isEmpty()) {
-            registrarIntentoFallidoChallenge(challenge, intentosActuales, limiteIntentos);
-            throw new BadCredentialsException(MSG_CODIGO_TOTP_INVALIDO);
+        if (pasoValido.isPresent()) {
+            aplicarVerificacionExitosa(usuario, challenge, pasoValido.get(), now);
+            return usuario;
         }
 
-        aplicarVerificacionExitosa(usuario, challenge, pasoValido.get(), now);
-        return usuario;
+        if (esOtpCorreoValido(challenge, codigoTotp)) {
+            challenge.setConsumido(true);
+            challenge.setOtpCorreoHash(null);
+            mfaChallengeRepository.save(challenge);
+            return usuario;
+        }
+
+        registrarIntentoFallidoChallenge(challenge, intentosActuales, limiteIntentos);
+        throw new BadCredentialsException(MSG_CODIGO_TOTP_INVALIDO);
+    }
+
+    /**
+     * Genera un codigo OTP de 6 digitos asociado a un desafio MFA activo y lo envia al correo del usuario.
+     */
+    @Transactional
+    public String enviarOtpPorCorreo(String rawChallengeToken) {
+        if (rawChallengeToken == null || rawChallengeToken.isBlank()) {
+            throw new BadCredentialsException(MSG_DESAFIO_INVALIDO);
+        }
+        String challengeHash = sha256Hex(rawChallengeToken.trim());
+        MfaChallenge challenge = mfaChallengeRepository.findWithUsuarioByChallengeHash(challengeHash)
+                .orElseThrow(() -> new BadCredentialsException(MSG_DESAFIO_INVALIDO));
+
+        LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
+        int limiteIntentos = Math.max(1, maxAttempts);
+        int intentosActuales = challenge.getIntentos() == null ? 0 : challenge.getIntentos();
+        if (!esDesafioVigente(challenge, now, intentosActuales, limiteIntentos) || challenge.getUsuario() == null) {
+            throw new BadCredentialsException(MSG_DESAFIO_INVALIDO);
+        }
+
+        Usuario usuario = challenge.getUsuario();
+        String codigoOtp = String.format("%06d", secureRandom.nextInt(1_000_000));
+        challenge.setOtpCorreoHash(sha256Hex(codigoOtp));
+        mfaChallengeRepository.save(challenge);
+
+        if (emailService != null) {
+            emailService.enviarCodigoOtp(usuario.getCorreo(), codigoOtp);
+        }
+        return enmascararCorreo(usuario.getCorreo());
+    }
+
+    /**
+     * Restablece la configuracion TOTP del usuario (exclusivo para administradores) para permitir un nuevo enrolamiento.
+     */
+    @Transactional
+    public void resetearTotpPorAdmin(Usuario usuario) {
+        if (usuario == null || usuario.getId() == null) {
+            throw new IllegalArgumentException("El usuario es obligatorio para restablecer 2FA");
+        }
+        mfaChallengeRepository.invalidarActivosPorUsuarioId(usuario.getId());
+        usuario.setTotpHabilitado(false);
+        usuario.setTotpSecretEnc(null);
+        usuario.setTotpConfiguradoEn(null);
+        usuario.setTotpUltimoPaso(null);
+        usuarioRepository.save(usuario);
+    }
+
+    private boolean esOtpCorreoValido(MfaChallenge challenge, String codigoIngresado) {
+        if (challenge.getOtpCorreoHash() == null || challenge.getOtpCorreoHash().isBlank()
+                || codigoIngresado == null || !codigoIngresado.trim().matches("^\\d{6}$")) {
+            return false;
+        }
+        String hashCandidato = sha256Hex(codigoIngresado.trim());
+        return MessageDigest.isEqual(
+                challenge.getOtpCorreoHash().getBytes(StandardCharsets.UTF_8),
+                hashCandidato.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String enmascararCorreo(String correo) {
+        if (correo == null || correo.isBlank()) {
+            return "•••••";
+        }
+        int atIdx = correo.indexOf('@');
+        if (atIdx > 2) {
+            return correo.substring(0, 2) + "•••••" + correo.substring(atIdx);
+        }
+        return "•••••" + (atIdx >= 0 ? correo.substring(atIdx) : "");
     }
 
     @Transactional(readOnly = true)

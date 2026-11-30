@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.orm.jpa.JpaTransactionManager;
@@ -28,13 +29,15 @@ import java.util.Map;
         basePackages = {
                 "com.proyecto.servicios.repositorys.sf",
                 "com.proyecto.servicios.repositorys.gestopago",
-                "com.proyecto.servicios.repositorys.catalogo"
+                "com.proyecto.servicios.repositorys.catalogo",
+                "com.proyecto.servicios.repositorys.seguridad"
         },
         transactionManagerRef = "sfTransactionManager",
         entityManagerFactoryRef = "sfEntityManagerFactory"
 )
 public class ConfigDB {
 
+    @Primary
     @Bean(name="sfDatasource")
     public DataSource sfDatasource(Environment env){
         HikariConfig config=new HikariConfig();
@@ -42,10 +45,10 @@ public class ConfigDB {
             config.setJdbcUrl(env.getProperty("spring.datasource.url"));
             config.setPassword(env.getProperty("spring.datasource.password"));
             config.setUsername(env.getProperty("spring.datasource.username"));
-            config.setMaximumPoolSize(10);
-            config.setMaxLifetime(18800);
-            config.setConnectionTimeout(5000);
-            config.setValidationTimeout(5000);
+            config.setMaximumPoolSize(5);
+            config.setMaxLifetime(600000);
+            config.setConnectionTimeout(20000);
+            config.setValidationTimeout(10000);
             config.setMinimumIdle(2);
             config.setConnectionTestQuery("SELECT 1");
             config.setPoolName("sfDatasource");
@@ -57,7 +60,8 @@ public class ConfigDB {
         return new HikariDataSource(config);
     }
 
-    @Bean(name="sfEntityManagerFactory")
+    @Primary
+    @Bean(name={"sfEntityManagerFactory", "entityManagerFactory"})
     @DependsOn("flyway")
     public LocalContainerEntityManagerFactoryBean sfEntityManagerFactory(@Qualifier("sfDatasource") DataSource dataSource){
         LocalContainerEntityManagerFactoryBean em= new LocalContainerEntityManagerFactoryBean();
@@ -66,7 +70,9 @@ public class ConfigDB {
           em.setPackagesToScan(
                   "com.proyecto.servicios.entity.sf",
                   "com.proyecto.servicios.entity.gestopago",
-                  "com.proyecto.servicios.entity.catalogo"
+                  "com.proyecto.servicios.entity.catalogo",
+                  "com.proyecto.servicios.entity.seguridad",
+                  "com.proyecto.servicios.entity.cuentas"
           );
           em.setPersistenceUnitName("sfDatasource");
             HibernateJpaVendorAdapter vendorAdapter = new HibernateJpaVendorAdapter();
@@ -76,7 +82,7 @@ public class ConfigDB {
             properties.put("hibernate.show-sql", false);
             properties.put("hibernate.dialect", "org.hibernate.dialect.PostgreSQLDialect");
             properties.put("jakarta.persistence.query.timeout", 600000);
-
+            em.setJpaPropertyMap(properties);
 
         } catch (Exception e) {
             log.error("Ha ocurrido un error en la conexion a base de datos, a causa de:",e);
@@ -85,10 +91,11 @@ public class ConfigDB {
         }
         return em;
     }
- @Bean(name="sfTransactionManager")
- public PlatformTransactionManager sfTransactionManager(@Qualifier("sfEntityManagerFactory") EntityManagerFactory sfEntityManagerFactory){
-        return new JpaTransactionManager(sfEntityManagerFactory);
 
- }
+    @Primary
+    @Bean(name={"sfTransactionManager", "transactionManager"})
+    public PlatformTransactionManager sfTransactionManager(@Qualifier("sfEntityManagerFactory") EntityManagerFactory sfEntityManagerFactory){
+        return new JpaTransactionManager(sfEntityManagerFactory);
+    }
 
 }

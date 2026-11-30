@@ -76,6 +76,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/auth/login",
                                 "/auth/totp/verificar",
+                                "/auth/totp/enviar-correo",
+                                "/auth/2fa/reenviar-otp",
                                 "/auth/refresh",
                                 "/auth/logout")
                         .permitAll()
@@ -87,6 +89,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/gestopago/catalogo",
+                                "/gestopago/catalogo/productos",
+                                "/gestopago/logo/*",
                                 "/gestopago/servicios/*/logo",
                                 "/gestopago/servicios/*/referencia")
                         .permitAll()
@@ -100,8 +104,7 @@ public class SecurityConfig {
 
     @Bean
     public AuthenticationProvider authenticationProvider() {
-        DaoAuthenticationProvider authProvider = new DaoAuthenticationProvider();
-        authProvider.setUserDetailsService(userDetailsService);
+        DaoAuthenticationProvider authProvider = new DaoAuthenticationProvider(userDetailsService);
         authProvider.setPasswordEncoder(passwordEncoder());
         return authProvider;
     }

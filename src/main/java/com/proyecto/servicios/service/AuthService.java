@@ -5,9 +5,13 @@ import com.proyecto.servicios.model.seguridad.AuditoriaLoginResponse;
 import com.proyecto.servicios.model.seguridad.AuthResponse;
 import com.proyecto.servicios.model.seguridad.ClientMetadata;
 import com.proyecto.servicios.model.seguridad.LoginRequest;
+import com.proyecto.servicios.model.seguridad.PinCambioRequest;
+import com.proyecto.servicios.model.seguridad.PinConfiguracionRequest;
 import com.proyecto.servicios.model.seguridad.RefreshTokenRequest;
 import com.proyecto.servicios.model.seguridad.TotpVerificationRequest;
 import org.springframework.data.domain.Pageable;
+
+import java.util.Map;
 
 public interface AuthService {
 
@@ -24,4 +28,14 @@ public interface AuthService {
     void logoutAll(ClientMetadata metadata);
 
     PageResponse<AuditoriaLoginResponse> consultarAuditoria(String correo, Pageable pageable);
+
+    Map<String, Object> enviarOtpCorreo(String challengeToken, ClientMetadata metadata);
+
+    void resetear2faPorAdmin(String correoUsuario, ClientMetadata metadata);
+
+    void configurarPinTransaccional(PinConfiguracionRequest request, ClientMetadata metadata);
+
+    void cambiarPinConSeguridad(PinCambioRequest request, ClientMetadata metadata);
+
+    Map<String, Object> verificarSesionActual();
 }

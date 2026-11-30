@@ -11,6 +11,6 @@ public interface DomicilioService {
     List<DomicilioResponse> consultarTodos();
     DomicilioResponse consultarPorId(Integer id);
     DomicilioResponse consultarPorCliente(Integer idCliente);
-    GenericResponse actualizarDomicilio(Integer id, DomicilioRequest request);
-    GenericResponse eliminarDomicilio(Integer id);
+    GenericResponse<Void> actualizarDomicilio(Integer id, DomicilioRequest request);
+    GenericResponse<Void> eliminarDomicilio(Integer id);
 }

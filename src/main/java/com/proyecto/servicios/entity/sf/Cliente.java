@@ -70,14 +70,30 @@ public class Cliente {
     @Column(name="lada_movil", nullable = false, length = 5)
     private Integer ladaMovil;
 
-    @Column(name="telefono_movil", nullable = false, length = 10)
-    private Integer telefonoMovil;
+    @Column(name="telefono_movil", nullable = false)
+    private Long telefonoMovil;
     
     @Column(name="lada_alternativo", length = 5)
     private Integer ladaAlternativo;
 
-    @Column(name="telefono_alternativo", length = 10)
-    private Integer telefonoAlternativo;
+    @Column(name="telefono_alternativo")
+    private Long telefonoAlternativo;
+
+    public void setTelefonoMovil(Long telefonoMovil) {
+        this.telefonoMovil = telefonoMovil;
+    }
+
+    public void setTelefonoMovil(Integer telefonoMovil) {
+        this.telefonoMovil = telefonoMovil != null ? telefonoMovil.longValue() : null;
+    }
+
+    public void setTelefonoAlternativo(Long telefonoAlternativo) {
+        this.telefonoAlternativo = telefonoAlternativo;
+    }
+
+    public void setTelefonoAlternativo(Integer telefonoAlternativo) {
+        this.telefonoAlternativo = telefonoAlternativo != null ? telefonoAlternativo.longValue() : null;
+    }
 
     // Relaciones principales
     @OneToOne(mappedBy = "cliente", cascade = CascadeType.ALL, fetch = FetchType.LAZY)

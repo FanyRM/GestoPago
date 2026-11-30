@@ -25,7 +25,6 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -235,6 +234,67 @@ public class TransaccionPersistenceService {
             tx.setIntentosConciliacion(actual + 1);
         }
         return transaccionRepository.save(tx);
+    }
+
+    /**
+     * Registra en base de datos una operacion rechazada antes de aplicar cargo (por ejemplo,
+     * saldo insuficiente, cuenta no activa o PIN transaccional incorrecto), dejando constancia
+     * de su estatus RECHAZADA y el motivo del rechazo sin alterar el saldo de la cuenta.
+     */
+    @SuppressWarnings("java:S107")
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void registrarRechazoSinCargo(
+            String numeroCuenta,
+            String claveIdempotencia,
+            ProductoXml producto,
+            Integer idServicio,
+            Integer idProducto,
+            BigDecimal monto,
+            String telefono,
+            String referencia,
+            String codigoRechazo,
+            String motivoRechazo) {
+        if (numeroCuenta == null || numeroCuenta.isBlank()) {
+            return;
+        }
+        Optional<Cuenta> cuentaOpt = cuentaRepository.findWithClienteByNumeroCuenta(numeroCuenta.trim());
+        if (cuentaOpt.isEmpty() || cuentaOpt.get().getCliente() == null) {
+            return;
+        }
+        Cuenta cuenta = cuentaOpt.get();
+        String upc = generarUpcUnico();
+        String horaLocal = LocalDateTime.now(ZoneId.systemDefault()).format(HORA_LOCAL_FMT);
+        String claveSegura = (claveIdempotencia != null && !claveIdempotencia.isBlank()
+                && transaccionRepository.findByClaveIdempotencia(claveIdempotencia).isEmpty())
+                ? claveIdempotencia
+                : "rechazo-" + upc;
+
+        BigDecimal saldoActual = cuenta.getSaldo() != null ? cuenta.getSaldo() : BigDecimal.ZERO;
+
+        TransaccionServicio tx = new TransaccionServicio();
+        tx.setCuenta(cuenta);
+        tx.setCliente(cuenta.getCliente());
+        tx.setNumeroCuenta(cuenta.getNumeroCuenta());
+        tx.setClaveIdempotencia(truncar(claveSegura, 100));
+        tx.setUpc(upc);
+        tx.setIdServicio(idServicio);
+        tx.setNombreServicio(producto != null && producto.getServicio() != null ? producto.getServicio() : "Servicio " + idServicio);
+        tx.setIdProducto(idProducto);
+        tx.setNombreProducto(producto != null && producto.getNombreProducto() != null ? producto.getNombreProducto() : "Producto " + idProducto);
+        tx.setMonto(monto != null ? monto : BigDecimal.ZERO);
+        tx.setSaldoAnterior(saldoActual);
+        tx.setSaldoPosterior(saldoActual);
+        tx.setTelefono(telefono);
+        tx.setReferencia(referencia);
+        tx.setEstatus(EstatusTransaccion.RECHAZADA);
+        tx.setCodigoRespuestaProveedor(truncar(codigoRechazo, 20));
+        tx.setMensajeProveedor(truncar(motivoRechazo, 500));
+        tx.setHoraLocal(horaLocal);
+        tx.setIntentosConciliacion(0);
+
+        transaccionRepository.save(tx);
+        log.info("Operacion rechazada registrada en BD para cuenta={} upc={} codigo={} motivo={}",
+                LogSanitizer.maskAccount(cuenta.getNumeroCuenta()), upc, codigoRechazo, motivoRechazo);
     }
 
     private String generarUpcUnico() {

@@ -2,6 +2,8 @@ package com.proyecto.servicios.exception;
 
 import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.security.LogSanitizer;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -12,9 +14,13 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -36,6 +42,70 @@ public class GlobalExceptionHandler {
                 errores
         );
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(respuesta);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<GenericResponse<Map<String, String>>> manejarConstraintViolation(ConstraintViolationException ex) {
+        Map<String, String> errores = new HashMap<>();
+        if (ex.getConstraintViolations() != null) {
+            for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
+                String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "parametro";
+                errores.put(path, violation.getMessage());
+            }
+        }
+        GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
+                HttpStatus.BAD_REQUEST.value(),
+                "Error de validación en los parámetros de entrada",
+                errores
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(respuesta);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<GenericResponse<Map<String, String>>> manejarTipoParametroInvalido(MethodArgumentTypeMismatchException ex) {
+        String nombreParam = ex.getName() != null ? ex.getName() : "parametro";
+        Class<?> reqType = ex.getRequiredType();
+        String tipoEsperado = reqType != null ? reqType.getSimpleName() : "válido";
+        Map<String, String> errores = new HashMap<>();
+        errores.put(nombreParam, "El parámetro '" + nombreParam + "' tiene un tipo de dato o formato inválido (se esperaba " + tipoEsperado + ")");
+
+        GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
+                HttpStatus.BAD_REQUEST.value(),
+                "Tipo de dato inválido en los parámetros de la solicitud",
+                errores
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(respuesta);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<GenericResponse<Map<String, String>>> manejarParametroFaltante(MissingServletRequestParameterException ex) {
+        Map<String, String> errores = new HashMap<>();
+        errores.put(ex.getParameterName(), "El parámetro '" + ex.getParameterName() + "' es obligatorio");
+
+        GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
+                HttpStatus.BAD_REQUEST.value(),
+                "Falta un parámetro obligatorio en la solicitud",
+                errores
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(respuesta);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<GenericResponse<Void>> manejarMetodoNoSoportado(HttpRequestMethodNotSupportedException ex) {
+        GenericResponse<Void> respuesta = GenericResponse.error(
+                HttpStatus.METHOD_NOT_ALLOWED.value(),
+                "Método HTTP no soportado para este endpoint: " + ex.getMethod()
+        );
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(respuesta);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<GenericResponse<Void>> manejarMediaTypeNoSoportado(HttpMediaTypeNotSupportedException ex) {
+        GenericResponse<Void> respuesta = GenericResponse.error(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE.value(),
+                "Tipo de contenido (Content-Type) no soportado. Se requiere application/json"
+        );
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).body(respuesta);
     }
 
     @ExceptionHandler(SaldoInsuficienteException.class)
@@ -160,9 +230,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(CuentaBloqueadaException.class)
-    public ResponseEntity<GenericResponse> handleCuentaBloqueada(CuentaBloqueadaException ex) {
+    public ResponseEntity<GenericResponse<Void>> handleCuentaBloqueada(CuentaBloqueadaException ex) {
         log.warn("Cuenta bloqueada: {}", LogSanitizer.sanitize(ex.getMessage()));
-        GenericResponse respuesta = GenericResponse.error(
+        GenericResponse<Void> respuesta = GenericResponse.error(
                 HttpStatus.LOCKED.value(),
                 ex.getMessage()
         );
@@ -170,9 +240,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(RateLimitExceededException.class)
-    public ResponseEntity<GenericResponse> handleRateLimitExceeded(RateLimitExceededException ex) {
+    public ResponseEntity<GenericResponse<Void>> handleRateLimitExceeded(RateLimitExceededException ex) {
         log.warn("Limite de intentos excedido; retryAfterSeconds={}: {}", ex.getRetryAfterSeconds(), LogSanitizer.sanitize(ex.getMessage()));
-        GenericResponse respuesta = GenericResponse.error(
+        GenericResponse<Void> respuesta = GenericResponse.error(
                 HttpStatus.TOO_MANY_REQUESTS.value(),
                 ex.getMessage()
         );
@@ -182,9 +252,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(BadCredentialsException.class)
-    public ResponseEntity<GenericResponse> handleBadCredentials(BadCredentialsException ex) {
+    public ResponseEntity<GenericResponse<Void>> handleBadCredentials(BadCredentialsException ex) {
         log.warn("Fallo de credenciales: {}", LogSanitizer.sanitize(ex.getMessage()));
-        GenericResponse response = GenericResponse.error(
+        GenericResponse<Void> response = GenericResponse.error(
                 HttpStatus.UNAUTHORIZED.value(),
                 ex.getMessage()
         );
@@ -192,9 +262,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(DisabledException.class)
-    public ResponseEntity<GenericResponse> handleDisabled(DisabledException ex) {
+    public ResponseEntity<GenericResponse<Void>> handleDisabled(DisabledException ex) {
         log.warn("Cuenta deshabilitada o inactiva: {}", LogSanitizer.sanitize(ex.getMessage()));
-        GenericResponse response = GenericResponse.error(
+        GenericResponse<Void> response = GenericResponse.error(
                 HttpStatus.FORBIDDEN.value(),
                 ex.getMessage()
         );

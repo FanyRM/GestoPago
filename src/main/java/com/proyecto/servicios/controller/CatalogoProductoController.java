@@ -10,11 +10,11 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/gestopago")
+@RequestMapping("/gestopago/catalogo")
 public class CatalogoProductoController {
 
     private final CatalogoProductoService catalocoProductoService;
-    @GetMapping(value = "/catalogo/productos", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/productos", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CatalogoProductoResponse> obtenerCatalogo(
             @RequestParam(name = "forzar", defaultValue = "false") boolean forzar
     ) {
@@ -23,7 +23,7 @@ public class CatalogoProductoController {
         }
         return procesarRespuesta();
     }
-    @PostMapping(value = "/catalogo/sincronizar", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(value = "/sincronizar", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CatalogoProductoResponse> sincronizarManualmente() {
         catalocoProductoService.sincronizarCatalogo();
         return procesarRespuesta();

@@ -34,7 +34,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -453,7 +452,7 @@ class PagoServicioServiceImplTest {
         when(authenticatedUserService.esCliente(usuarioCliente)).thenReturn(true);
 
         TransaccionServicio tx = transaccionMock(EstatusTransaccion.EXITOSA);
-        when(transaccionRepository.findAll(any(Specification.class), any(Pageable.class)))
+        when(transaccionRepository.findAll(org.mockito.ArgumentMatchers.<Specification<TransaccionServicio>>any(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(tx), PageRequest.of(0, 10), 1));
 
         PageResponse<HistorialCompraResponse> response = servicio.obtenerHistorialCompras(

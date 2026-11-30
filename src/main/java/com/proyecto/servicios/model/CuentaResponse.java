@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 @Setter
 @NoArgsConstructor
 @EqualsAndHashCode(callSuper = true)
-public class CuentaResponse extends GenericResponse {
+public class CuentaResponse extends GenericResponse<Void> {
     private Integer id;
     private String numeroCuenta;
     private BigDecimal saldo;

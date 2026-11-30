@@ -9,7 +9,7 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 @EqualsAndHashCode(callSuper = true)
-public class DomicilioResponse extends GenericResponse {
+public class DomicilioResponse extends GenericResponse<Void> {
     private Integer id;
     private String calle;
     private String numeroExterior;

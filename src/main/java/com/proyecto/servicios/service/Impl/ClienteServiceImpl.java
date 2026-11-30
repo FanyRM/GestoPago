@@ -16,7 +16,6 @@ import com.proyecto.servicios.repositorys.catalogo.CatalogoEstadoCivilRepository
 import com.proyecto.servicios.repositorys.catalogo.CatalogoOcupacionRepository;
 import com.proyecto.servicios.repositorys.catalogo.CatalogoPaisRepository;
 import com.proyecto.servicios.repositorys.sf.ClienteRepository;
-import com.proyecto.servicios.repositorys.sf.CuentaRepository;
 import com.proyecto.servicios.service.IClienteService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -39,11 +38,12 @@ import java.util.UUID;
 public class ClienteServiceImpl implements IClienteService {
 
     private final ClienteRepository clienteRepository;
-    private final CuentaRepository cuentaRepository;
     private final CatalogoPaisRepository paisRepository;
     private final CatalogoEstadoCivilRepository estadoCivilRepository;
     private final CatalogoOcupacionRepository ocupacionRepository;
     private final com.proyecto.servicios.security.AuthenticatedUserService authenticatedUserService;
+    private final com.proyecto.servicios.repositorys.seguridad.UsuarioRepository usuarioRepository;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     @Override
     @Transactional
@@ -54,7 +54,9 @@ public class ClienteServiceImpl implements IClienteService {
         if (clienteRepository.findByRfc(request.getRfc()).isPresent()) {
             throw new RfcDuplicadoException("Ya existe un cliente registrado con el mismo RFC: " + request.getRfc());
         }
-        if (clienteRepository.findByCorreoElectronico(request.getCorreoElectronico()).isPresent()) {
+        String correoNorm = request.getCorreoElectronico().trim().toLowerCase();
+        if (clienteRepository.findByCorreoElectronico(request.getCorreoElectronico()).isPresent()
+                || usuarioRepository.existsByCorreo(correoNorm)) {
             throw new CorreoDuplicadoException("Ya existe un cliente registrado con el mismo correo electrónico: " + request.getCorreoElectronico());
         }
 
@@ -65,7 +67,7 @@ public class ClienteServiceImpl implements IClienteService {
         Cuenta cuenta = new Cuenta();
         cuenta.setNumeroCuenta(generarNumeroCuentaUnico());
         cuenta.setSaldo(BigDecimal.ZERO);
-        cuenta.setEstatus(EstatusCuenta.ACTIVA);
+        cuenta.setEstatus(EstatusCuenta.PENDIENTE_REVISION);
         cuenta.setCliente(cliente);
         cliente.setCuenta(cuenta);
 
@@ -90,6 +92,19 @@ public class ClienteServiceImpl implements IClienteService {
         cliente.setDomicilio(domicilio);
 
         Cliente guardado = clienteRepository.save(cliente);
+
+        if (request.getPassword() != null && !request.getPassword().isBlank()) {
+            com.proyecto.servicios.entity.seguridad.Usuario usuario = new com.proyecto.servicios.entity.seguridad.Usuario();
+            usuario.setCliente(guardado);
+            usuario.setCorreo(correoNorm);
+            usuario.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+            usuario.setRol(com.proyecto.servicios.security.AuthenticatedUserService.ROLE_CLIENTE);
+            usuario.setActivo(true);
+            usuario.setTotpObligatorio(true);
+            usuario.setTotpHabilitado(false);
+            usuarioRepository.save(usuario);
+        }
+
         return mapearAResponse(guardado);
     }
 
@@ -202,9 +217,9 @@ public class ClienteServiceImpl implements IClienteService {
         Optional.ofNullable(req.getFechaNacimiento()).ifPresent(cliente::setFechaNacimiento);
         Optional.ofNullable(req.getSexo()).ifPresent(cliente::setSexo);
         Optional.ofNullable(req.getLadaMovil()).ifPresent(cliente::setLadaMovil);
-        Optional.ofNullable(req.getTelefonoMovil()).filter(v -> !v.trim().isEmpty()).ifPresent(v -> cliente.setTelefonoMovil(Integer.valueOf(v)));
+        Optional.ofNullable(req.getTelefonoMovil()).filter(v -> !v.trim().isEmpty()).ifPresent(v -> cliente.setTelefonoMovil(Long.valueOf(v.trim())));
         Optional.ofNullable(req.getLadaAlternativo()).ifPresent(cliente::setLadaAlternativo);
-        Optional.ofNullable(req.getTelefonoAlternativo()).filter(v -> !v.trim().isEmpty()).ifPresent(v -> cliente.setTelefonoAlternativo(Integer.valueOf(v)));
+        Optional.ofNullable(req.getTelefonoAlternativo()).filter(v -> !v.trim().isEmpty()).ifPresent(v -> cliente.setTelefonoAlternativo(Long.valueOf(v.trim())));
         Optional.ofNullable(req.getEmpresa()).filter(v -> !v.trim().isEmpty()).ifPresent(cliente::setEmpresa);
         Optional.ofNullable(req.getIngresoMensual()).ifPresent(cliente::setIngresoMensual);
 
@@ -260,10 +275,10 @@ public class ClienteServiceImpl implements IClienteService {
         cliente.setSexo(req.getSexo());
         cliente.setCorreoElectronico(req.getCorreoElectronico().trim());
         cliente.setLadaMovil(req.getLadaMovil());
-        cliente.setTelefonoMovil(Integer.valueOf(req.getTelefonoMovil()));
+        cliente.setTelefonoMovil(Long.valueOf(req.getTelefonoMovil().trim()));
         cliente.setLadaAlternativo(req.getLadaAlternativo());
         if (req.getTelefonoAlternativo() != null && !req.getTelefonoAlternativo().trim().isEmpty()) {
-            cliente.setTelefonoAlternativo(Integer.valueOf(req.getTelefonoAlternativo()));
+            cliente.setTelefonoAlternativo(Long.valueOf(req.getTelefonoAlternativo().trim()));
         }
         cliente.setEmpresa(req.getEmpresa());
         cliente.setIngresoMensual(req.getIngresoMensual());

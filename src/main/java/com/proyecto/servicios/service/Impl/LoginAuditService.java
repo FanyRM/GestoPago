@@ -31,6 +31,9 @@ public class LoginAuditService {
     public static final String EVENTO_REFRESH_REUSO = "REFRESH_REUSO_DETECTADO";
     public static final String EVENTO_LOGOUT = "LOGOUT";
     public static final String EVENTO_LOGOUT_ALL = "LOGOUT_ALL";
+    public static final String EVENTO_OTP_EMAIL_ENVIADO = "OTP_EMAIL_ENVIADO";
+    public static final String EVENTO_RESET_2FA_ADMIN = "RESET_2FA_ADMIN";
+    public static final String EVENTO_PIN_ACTUALIZADO = "PIN_ACTUALIZADO";
 
     private static final int MAX_CORREO_LENGTH = 100;
     private static final int MAX_EVENTO_LENGTH = 40;

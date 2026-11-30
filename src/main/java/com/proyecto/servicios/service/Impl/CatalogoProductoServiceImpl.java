@@ -5,13 +5,16 @@ import com.proyecto.servicios.enums.ApiResponseEnum;
 import com.proyecto.servicios.exception.CatalogoException;
 import com.proyecto.servicios.exception.CatalogoNotFoundException;
 import com.proyecto.servicios.exception.ReglaNegocioException;
+import com.proyecto.servicios.exception.ResourceNotFoundException;
 import com.proyecto.servicios.model.gestopago.catalogo.CatalogoCacheDto;
 import com.proyecto.servicios.model.gestopago.catalogo.CatalogoProductoResponse;
 import com.proyecto.servicios.model.gestopago.catalogo.GestoPagoCatProductResponse;
 import com.proyecto.servicios.model.gestopago.catalogo.ProductoXml;
+import com.proyecto.servicios.model.gestopago.catalogo.ServicioReferenciaResponse;
 import com.proyecto.servicios.repositorys.mongo.CatalogoProductoRepository;
 import com.proyecto.servicios.service.CatalogoProductoService;
 import com.proyecto.servicios.service.GestoPagoTokenService;
+import com.proyecto.servicios.util.LogoServicioResolver;
 import feign.FeignException;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBException;
@@ -26,6 +29,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Service
@@ -34,10 +38,13 @@ public class CatalogoProductoServiceImpl implements CatalogoProductoService {
 
     private static final int MAX_REINTENTOS = 3;
     private static final long ESPERA_ENTRE_REINTENTOS_MS = 2000L;
+    private static final JAXBContext JAXB_CONTEXT = crearJaxbContext();
 
     private final GestoPagoCatProduct catProductClient;
     private final CatalogoProductoRepository catalogoRepository;
     private final GestoPagoTokenService gestoPagoTokenService;
+
+    private volatile CatalogoCacheDto memoriaCache;
 
     @Value("${gestopago.auth.id-distribuidor:83}")
     private Integer idDistribuidor;
@@ -67,29 +74,95 @@ public class CatalogoProductoServiceImpl implements CatalogoProductoService {
             return;
         }
 
+        CatalogoCacheDto nuevoCache = new CatalogoCacheDto();
+        nuevoCache.setProductos(productos);
+        nuevoCache.setFechaActualizacion(LocalDateTime.now(ZoneId.systemDefault()));
+        nuevoCache.setTotalProductos(productos.size());
+        this.memoriaCache = nuevoCache;
+
         almacenarEnMongo(productos);
+    }
+
+    private CatalogoCacheDto obtenerCacheConRespaldo() {
+        try {
+            CatalogoCacheDto mongoCache = catalogoRepository.findTopByOrderByFechaActualizacionDesc().orElse(null);
+            if (mongoCache != null && mongoCache.getProductos() != null && !mongoCache.getProductos().isEmpty()) {
+                this.memoriaCache = mongoCache;
+                return mongoCache;
+            }
+        } catch (Exception e) {
+            log.warn("MongoDB no disponible temporalmente, usando cache en memoria / sincronizacion directa: {}", e.getMessage());
+        }
+
+        if (this.memoriaCache == null || this.memoriaCache.getProductos() == null || this.memoriaCache.getProductos().isEmpty()) {
+            try {
+                sincronizarCatalogo();
+            } catch (Exception ex) {
+                log.warn("No fue posible sincronizar catalogo directo desde GestoPago: {}", ex.getMessage());
+            }
+        }
+        return this.memoriaCache;
+    }
+
+    @Override
+    public void precargarCatalogoSiVacio() {
+        try {
+            CatalogoCacheDto cache = obtenerCacheConRespaldo();
+            if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
+                log.info("Catalogo vacio al iniciar; ejecutando precarga automatica");
+                sincronizarCatalogo();
+                cache = this.memoriaCache;
+            }
+            if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
+                cargarRespaldoLocalJson();
+            }
+        } catch (Exception e) {
+            log.warn("No fue posible verificar/precargar el catalogo inicial: {}", e.getMessage());
+        }
+    }
+
+    private void cargarRespaldoLocalJson() {
+        try (java.io.InputStream is = getClass().getClassLoader()
+                .getResourceAsStream("catalogo_productos_respaldo.json")) {
+            if (is == null) {
+                return;
+            }
+            String rawJson = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            com.google.gson.Gson gson = new com.google.gson.Gson();
+            java.lang.reflect.Type listType =
+                    new com.google.gson.reflect.TypeToken<List<ProductoXml>>() {}.getType();
+            List<ProductoXml> productos = gson.fromJson(rawJson, listType);
+            if (productos != null && !productos.isEmpty()) {
+                enriquecerLogos(productos);
+                CatalogoCacheDto nuevoCache = new CatalogoCacheDto();
+                nuevoCache.setProductos(productos);
+                nuevoCache.setFechaActualizacion(LocalDateTime.now(ZoneId.systemDefault()));
+                nuevoCache.setTotalProductos(productos.size());
+                this.memoriaCache = nuevoCache;
+                almacenarEnMongo(productos);
+                log.info("Catalogo cargado desde respaldo local JSON ({} productos)", productos.size());
+            }
+        } catch (Exception e) {
+            log.warn("No fue posible cargar el respaldo local JSON del catalogo: {}", e.getMessage());
+        }
     }
 
     @Override
     public CatalogoProductoResponse obtenerCatalogo() {
-        try {
-            CatalogoCacheDto cache = catalogoRepository
-                    .findTopByOrderByFechaActualizacionDesc()
-                    .orElseThrow(() -> new CatalogoException(ApiResponseEnum.MONGO_NOT_FOUND));
-
-            return CatalogoProductoResponse.builder()
-                    .codigo(ApiResponseEnum.OK.getCodigo())
-                    .mensaje(ApiResponseEnum.OK.getMensaje())
-                    .totalProductos(cache.getTotalProductos())
-                    .fechaActualizacion(cache.getFechaActualizacion())
-                    .productos(cache.getProductos())
-                    .build();
-
-        } catch (CatalogoException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new CatalogoException(ApiResponseEnum.MONGO_ERROR, e);
+        CatalogoCacheDto cache = obtenerCacheConRespaldo();
+        if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
+            throw new CatalogoException(ApiResponseEnum.MONGO_NOT_FOUND);
         }
+
+        enriquecerLogos(cache.getProductos());
+
+        return CatalogoProductoResponse.builder()
+                .codigo(ApiResponseEnum.OK.getCodigo())
+                .mensaje(ApiResponseEnum.OK.getMensaje())
+                .totalProductos(cache.getTotalProductos())
+                .fechaActualizacion(cache.getFechaActualizacion())
+                .productos(cache.getProductos())
+                .build();
     }
 
     @Override
@@ -98,18 +171,7 @@ public class CatalogoProductoServiceImpl implements CatalogoProductoService {
             throw new ReglaNegocioException("El idServicio y el idProducto son obligatorios.");
         }
 
-        CatalogoCacheDto cache = catalogoRepository.findTopByOrderByFechaActualizacionDesc()
-                .orElse(null);
-
-        if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
-            // Intento de sincronización bajo demanda si la caché no estaba inicializada
-            try {
-                sincronizarCatalogo();
-                cache = catalogoRepository.findTopByOrderByFechaActualizacionDesc().orElse(null);
-            } catch (Exception ex) {
-                log.warn("No fue posible sincronizar el catalogo bajo demanda: {}", ex.getMessage());
-            }
-        }
+        CatalogoCacheDto cache = obtenerCacheConRespaldo();
 
         if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
             throw new CatalogoNotFoundException(
@@ -133,6 +195,72 @@ public class CatalogoProductoServiceImpl implements CatalogoProductoService {
                 .findFirst()
                 .orElseThrow(() -> new ReglaNegocioException(
                         "El producto solicitado (" + idProducto + ") no existe o no pertenece al servicio " + idServicio + "."));
+    }
+
+    @Override
+    public ServicioReferenciaResponse obtenerInfoReferenciaServicio(Integer idServicio) {
+        if (idServicio == null || idServicio <= 0) {
+            throw new ReglaNegocioException("El identificador del servicio (idServicio) debe ser un numero positivo.");
+        }
+
+        CatalogoCacheDto cache = obtenerCacheConRespaldo();
+
+        if (cache == null || cache.getProductos() == null || cache.getProductos().isEmpty()) {
+            throw new CatalogoNotFoundException("El catalogo de servicios no se encuentra cargado o disponible.");
+        }
+
+        String idServicioStr = String.valueOf(idServicio).trim();
+        List<ProductoXml> productosServicio = cache.getProductos().stream()
+                .filter(p -> idServicioStr.equalsIgnoreCase(p.getIdServicio()))
+                .toList();
+
+        if (productosServicio.isEmpty()) {
+            throw new ResourceNotFoundException("El servicio con ID " + idServicio + " no existe en el catalogo.");
+        }
+
+        enriquecerLogos(productosServicio);
+        ProductoXml muestra = productosServicio.get(0);
+        boolean esPagoConReferencia = "2".equals(muestra.getTipoFront());
+        boolean esPinEntretenimientoOPrepago = "10".equals(muestra.getIdCatTipoServicio())
+                || "11".equals(muestra.getIdCatTipoServicio());
+        boolean tieneDv = "1".equals(muestra.getHasDigitoVerificador())
+                || "true".equalsIgnoreCase(muestra.getHasDigitoVerificador());
+        String telefonoDefecto = esPinEntretenimientoOPrepago
+                ? "#1111111111"
+                : (esPagoConReferencia ? "1111111111" : null);
+        java.math.BigDecimal comision = null;
+        if (esPagoConReferencia && muestra.getPrecio() != null && !muestra.getPrecio().isBlank()) {
+            try {
+                comision = new java.math.BigDecimal(muestra.getPrecio().trim());
+            } catch (NumberFormatException ignored) {
+                comision = java.math.BigDecimal.ZERO;
+            }
+        }
+        String leyenda = productosServicio.stream()
+                .map(ProductoXml::getLegend)
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .findFirst()
+                .orElse(esPagoConReferencia
+                        ? "Capture la referencia exacta que aparece en su recibo o estado de cuenta."
+                        : "Capture el numero telefonico de 10 digitos sin espacios.");
+
+        return ServicioReferenciaResponse.builder()
+                .idServicio(idServicio)
+                .nombreServicio(muestra.getServicio())
+                .idCatTipoServicio(muestra.getIdCatTipoServicio())
+                .tipoFront(muestra.getTipoFront())
+                .requiereReferencia(esPagoConReferencia)
+                .requiereTelefono(!esPagoConReferencia && !esPinEntretenimientoOPrepago)
+                .tieneDigitoVerificador(tieneDv)
+                .tipoReferencia(muestra.getTipoReferencia())
+                .telefonoPorDefecto(telefonoDefecto)
+                .comisionServicio(comision)
+                .leyendaAyuda(leyenda)
+                .logoUrl(LogoServicioResolver.resolverLogoPath(idServicioStr))
+                .productos(productosServicio)
+                .build();
     }
 
     private String obtenerBearerToken() {
@@ -180,17 +308,39 @@ public class CatalogoProductoServiceImpl implements CatalogoProductoService {
 
     private List<ProductoXml> deserializarXml(String xml) {
         try {
-            JAXBContext context = JAXBContext.newInstance(GestoPagoCatProductResponse.class);
-            Unmarshaller unmarshaller = context.createUnmarshaller();
+            Unmarshaller unmarshaller = JAXB_CONTEXT.createUnmarshaller();
             GestoPagoCatProductResponse response =
                     (GestoPagoCatProductResponse) unmarshaller.unmarshal(new StringReader(xml));
 
             List<ProductoXml> productos = (response.getProductos() != null) ? response.getProductos().getProductos() : null;
-            return productos != null ? productos : Collections.emptyList();
+            if (productos == null) {
+                return Collections.emptyList();
+            }
+            enriquecerLogos(productos);
+            return productos;
 
         } catch (JAXBException e) {
             log.error("Error al deserializar XML del catalogo: {}", e.getMessage());
             return Collections.emptyList();
+        }
+    }
+
+    private void enriquecerLogos(List<ProductoXml> productos) {
+        if (productos == null) {
+            return;
+        }
+        for (ProductoXml p : productos) {
+            if (p != null && (p.getLogoUrl() == null || p.getLogoUrl().isBlank())) {
+                p.setLogoUrl(LogoServicioResolver.resolverLogoPath(p.getIdServicio()));
+            }
+        }
+    }
+
+    private static JAXBContext crearJaxbContext() {
+        try {
+            return JAXBContext.newInstance(GestoPagoCatProductResponse.class);
+        } catch (JAXBException ex) {
+            throw new ExceptionInInitializerError(ex);
         }
     }
 

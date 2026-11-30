@@ -2,10 +2,12 @@ package com.proyecto.servicios.controller;
 
 import com.proyecto.servicios.entity.gestopago.EstatusTransaccion;
 import com.proyecto.servicios.exception.ReglaNegocioException;
+import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.model.PageResponse;
 import com.proyecto.servicios.model.gestopago.sendtx.HistorialCompraResponse;
 import com.proyecto.servicios.model.gestopago.sendtx.PagoServicioResponse;
 import com.proyecto.servicios.model.gestopago.sendtx.SendTxRequest;
+import com.proyecto.servicios.model.gestopago.sendtx.TicketPagoResponse;
 import com.proyecto.servicios.service.PagoServicioService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -125,6 +127,17 @@ public class PagoServicioController {
     )
     public ResponseEntity<PagoServicioResponse> consultarPorUpc(@PathVariable("upc") String upc) {
         return new ResponseEntity<>(pagoServicioService.consultarTransaccionPorUpc(upc), HttpStatus.OK);
+    }
+
+    @GetMapping(value = "/pagos/{upc}/ticket", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('CLIENTE', 'ADMIN')")
+    @Operation(
+            summary = "Generar comprobante o ticket oficial de pago por folio UPC",
+            description = "Genera el comprobante estructurado con folio, autorización, cuenta enmascarada, leyenda y logotipo del servicio"
+    )
+    public ResponseEntity<GenericResponse<TicketPagoResponse>> consultarTicketPorUpc(@PathVariable("upc") String upc) {
+        TicketPagoResponse ticket = pagoServicioService.generarTicketPorUpc(upc);
+        return ResponseEntity.ok(GenericResponse.exito(ticket, "Ticket generado exitosamente"));
     }
 
     @PostMapping(value = "/pagos/{upc}/conciliar", produces = MediaType.APPLICATION_JSON_VALUE)

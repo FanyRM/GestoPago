@@ -103,6 +103,7 @@ public class ClienteRequest {
     private Integer idOcupacion;
 
     @Size(max = 100, message = "La empresa debe tener máximo 100 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ.,&\\-\\s]*$", message = "La empresa contiene caracteres especiales no permitidos")
     private String empresa;
 
     @NotNull(message = "El ingreso mensual es obligatorio")
@@ -112,26 +113,32 @@ public class ClienteRequest {
 
     // Domicilio
     @NotBlank(message = "La calle es obligatoria")
-    @Size(max = 100, message = "La calle debe tener máximo 100 caracteres")
+    @Size(min = 2, max = 100, message = "La calle debe tener entre 2 y 100 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ.,#\\-\\s]+$", message = "La calle contiene caracteres especiales no permitidos")
     private String calle;
 
     @NotBlank(message = "El número exterior es obligatorio")
-    @Size(max = 10, message = "El número exterior debe tener máximo 10 caracteres")
+    @Size(min = 1, max = 10, message = "El número exterior debe tener entre 1 y 10 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9\\-#/\\s]+$", message = "El número exterior solo permite letras, números, guiones y #")
     private String numeroExterior;
 
     @Size(max = 10, message = "El número interior debe tener máximo 10 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9\\-#/\\s]*$", message = "El número interior solo permite letras, números, guiones y #")
     private String numeroInterior;
 
     @NotBlank(message = "La colonia es obligatoria")
-    @Size(max = 100, message = "La colonia debe tener máximo 100 caracteres")
+    @Size(min = 2, max = 100, message = "La colonia debe tener entre 2 y 100 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ.,\\-\\s]+$", message = "La colonia contiene caracteres especiales no permitidos")
     private String colonia;
 
     @NotBlank(message = "El municipio es obligatorio")
-    @Size(max = 100, message = "El municipio debe tener máximo 100 caracteres")
+    @Size(min = 2, max = 100, message = "El municipio debe tener entre 2 y 100 caracteres")
+    @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑ.,\\-\\s]+$", message = "El municipio solo debe contener letras y espacios")
     private String municipio;
 
     @NotBlank(message = "El estado es obligatorio")
-    @Size(max = 100, message = "El estado debe tener máximo 100 caracteres")
+    @Size(min = 2, max = 100, message = "El estado debe tener entre 2 y 100 caracteres")
+    @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑ.,\\-\\s]+$", message = "El estado solo debe contener letras y espacios")
     private String estado;
 
     @NotBlank(message = "El código postal es obligatorio")

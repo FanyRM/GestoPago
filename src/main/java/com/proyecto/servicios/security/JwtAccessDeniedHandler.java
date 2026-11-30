@@ -23,7 +23,7 @@ public class JwtAccessDeniedHandler implements AccessDeniedHandler {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setStatus(HttpStatus.FORBIDDEN.value());
 
-        GenericResponse genericResponse = new GenericResponse();
+        GenericResponse<Void> genericResponse = new GenericResponse<>();
         genericResponse.setCodigo(HttpStatus.FORBIDDEN.value());
         genericResponse.setMensaje("Acceso denegado: No cuenta con los privilegios suficientes para este recurso");
 

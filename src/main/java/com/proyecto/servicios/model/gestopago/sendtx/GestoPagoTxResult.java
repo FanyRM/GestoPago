@@ -22,4 +22,7 @@ public class GestoPagoTxResult {
     private String mensaje;
     private String idTx;
     private String numAutorizacion;
+    private String pin;
+    private String legend;
+    private String comision;
 }

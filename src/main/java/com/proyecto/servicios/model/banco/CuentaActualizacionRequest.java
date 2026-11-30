@@ -2,6 +2,7 @@ package com.proyecto.servicios.model.banco;
 
 import com.proyecto.servicios.entity.cuentas.EstatusCuenta;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -18,6 +19,7 @@ public class CuentaActualizacionRequest {
     private EstatusCuenta estatus;
 
     @Size(max = 255, message = "La observacion de revision no debe exceder 255 caracteres")
+    @Pattern(regexp = "^[a-zA-Z0-9áéíóúÁÉÍÓÚñÑ.,;:()\\-_/#\\s]*$", message = "La observacion de revision contiene caracteres especiales no permitidos")
     private String observacionRevision;
 
     public CuentaActualizacionRequest(EstatusCuenta estatus) {

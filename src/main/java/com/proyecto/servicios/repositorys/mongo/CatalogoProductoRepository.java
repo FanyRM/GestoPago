@@ -2,7 +2,6 @@ package com.proyecto.servicios.repositorys.mongo;
 
 import com.proyecto.servicios.model.gestopago.catalogo.CatalogoCacheDto;
 import org.springframework.data.mongodb.repository.MongoRepository;
-import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
@@ -12,7 +11,6 @@ import java.util.Optional;
  * <p>La colección {@code catalogo_productos} actúa como caché diaria.
  * Solo se mantiene el documento más reciente.</p>
  */
-@Repository
 public interface CatalogoProductoRepository extends MongoRepository<CatalogoCacheDto, String> {
 
     /**

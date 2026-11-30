@@ -123,7 +123,13 @@ public class GestoPagoSendTxServiceImpl implements GestoPagoSendTxService {
                 return resultadoIndeterminado("VERIFY_HTTP_" + response.getStatusCode().value(),
                         "No fue posible verificar la transaccion con el proveedor en este intento.");
             }
-            return interpretarRespuestaProveedor(response.getBody(), request.getUpc());
+            GestoPagoTxResult resultado = interpretarRespuestaProveedor(response.getBody(), request.getUpc());
+            // En confirmTx.do de GestoPago, CODIGO=06 con NUM_AUTORIZACION valido (!= -1 y != 0)
+            // confirma que la transaccion SI fue aplicada previamente por el proveedor.
+            if ("06".equals(resultado.getCodigo()) && esAutorizacionConfirmada(resultado.getNumAutorizacion(), resultado.getIdTx())) {
+                resultado.setEstado(EstadoProveedor.APROBADA);
+            }
+            return resultado;
         } catch (Exception ex) {
             log.warn("Consulta de conciliacion sin respuesta definitiva para upc={} ({})",
                     request.getUpc(), ex.getClass().getSimpleName());
@@ -254,8 +260,16 @@ public class GestoPagoSendTxServiceImpl implements GestoPagoSendTxService {
             if (numAutorizacion == null) {
                 numAutorizacion = extraerTagXml(doc, "AUTORIZACION");
             }
+            String pin = extraerTagXml(doc, "PIN");
+            String legend = extraerTagXml(doc, "legend");
+            if (legend == null) {
+                legend = extraerTagXml(doc, "LEGEND");
+            }
+            String comision = extraerTagXml(doc, "COMISION");
 
-            return construirResultadoPorCodigo(codigo, texto, idTx, numAutorizacion, upc);
+            GestoPagoTxResult result = construirResultadoPorCodigo(codigo, texto, idTx, numAutorizacion, upc);
+            enriquecerConPinYLegend(result, pin, legend, comision);
+            return result;
         } catch (Exception ex) {
             log.warn("Error al interpretar XML de GestoPago para upc={} ({})", upc, ex.getClass().getSimpleName());
             return resultadoIndeterminado("XML_INVALIDO",
@@ -338,10 +352,59 @@ public class GestoPagoSendTxServiceImpl implements GestoPagoSendTxService {
         return GestoPagoTxResult.builder()
                 .estado(EstadoProveedor.RECHAZADA_PROVEEDOR)
                 .codigo(codigoLimpio)
-                .mensaje(mensajeSeguro)
+                .mensaje(normalizarMotivoRechazoProveedor(mensajeSeguro))
                 .idTx(idTx)
                 .numAutorizacion(numAutorizacion)
                 .build();
+    }
+
+    public static String normalizarMotivoRechazoProveedor(String textoRaw) {
+        if (textoRaw == null || textoRaw.isBlank()) {
+            return "Rechazada por la conexión con el servidor externo de pagos";
+        }
+        String t = textoRaw.trim();
+        String lower = t.toLowerCase();
+
+        // 1. Interferencia / Lista blanca de IP del servidor GestoPago
+        if (lower.contains("validips")
+                || lower.contains("validationcompleted=false")
+                || lower.contains("isvalid=false")
+                || lower.contains("codigodispositivo=")
+                || lower.contains("origen valido")
+                || lower.contains("ip=")) {
+            return "Rechazada por la conexión con el servidor externo (interferencia de IP con el proveedor)";
+        }
+
+        // 2. Fallas de red / Servidor externo caído o inalcanzable
+        if (lower.contains("connectexception")
+                || lower.contains("unknownhost")
+                || lower.contains("noroutetohost")
+                || lower.contains("sslexception")
+                || lower.contains("no se encuentra alcanzable")
+                || lower.contains("no fue posible establecer conexion")) {
+            return "Rechazada por falla de conexión: el servidor externo de pagos no se encuentra disponible";
+        }
+
+        // 3. Sesión / Token / Firma criptográfica con el proveedor externo
+        if (lower.contains("http 401")
+                || lower.contains("http 403")
+                || lower.contains("token")
+                || lower.contains("criptograficamente")) {
+            return "Rechazada por autenticación o sesión en la conexión con el servidor externo";
+        }
+
+        // 4. Timeout / Tiempo de espera agotado con el servidor
+        if (lower.contains("timed out") || lower.contains("timeout")) {
+            return "Rechazada por tiempo de espera agotado en la conexión con el servidor externo";
+        }
+
+        // 5. Respuestas técnicas crudas (JSON/Map/Excepciones largas)
+        if (t.contains("{") || t.contains("[") || lower.contains("exception") || t.length() > 160) {
+            return "Rechazada por la conexión con el servidor externo de pagos";
+        }
+
+        // 6. Mensajes específicos limpios del proveedor (ej. "Línea suspendida", "Referencia inválida", "Recibo vencido")
+        return t;
     }
 
     private static String extraerTagXml(Document doc, String tagName) {
@@ -374,6 +437,32 @@ public class GestoPagoSendTxServiceImpl implements GestoPagoSendTxService {
                 .codigo(codigo)
                 .mensaje(mensaje)
                 .build();
+    }
+
+    private static boolean esAutorizacionConfirmada(String numAutorizacion, String idTx) {
+        boolean autValida = numAutorizacion != null
+                && !numAutorizacion.isBlank()
+                && !"-1".equals(numAutorizacion.trim())
+                && !"0".equals(numAutorizacion.trim());
+        boolean txValida = idTx == null || (!"-1".equals(idTx.trim()) && !"0".equals(idTx.trim()));
+        return autValida && txValida;
+    }
+
+    private static void enriquecerConPinYLegend(GestoPagoTxResult result, String pin, String legend, String comision) {
+        if (result == null) {
+            return;
+        }
+        result.setPin(pin);
+        result.setLegend(legend);
+        result.setComision(comision);
+        if (pin != null && !pin.isBlank()) {
+            String base = result.getMensaje() != null ? result.getMensaje() : "Operacion realizada con exito";
+            StringBuilder sb = new StringBuilder(base).append(" | PIN: ").append(pin.trim());
+            if (legend != null && !legend.isBlank()) {
+                sb.append(" | ").append(legend.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim());
+            }
+            result.setMensaje(sb.toString());
+        }
     }
 
     private String generarUpc() {

@@ -67,6 +67,7 @@ public class DomicilioServiceImpl implements DomicilioService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<DomicilioResponse> consultarTodos() {
         return domicilioRepository.findAll().stream()
                 .map(d -> mapToResponse(d, MSG_CONSULTA_EXITOSA))
@@ -74,6 +75,7 @@ public class DomicilioServiceImpl implements DomicilioService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public DomicilioResponse consultarPorId(Integer id) {
         return domicilioRepository.findById(id)
                 .map(d -> mapToResponse(d, MSG_CONSULTA_EXITOSA))
@@ -86,6 +88,7 @@ public class DomicilioServiceImpl implements DomicilioService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public DomicilioResponse consultarPorCliente(Integer idCliente) {
         return domicilioRepository.findByClienteId(idCliente)
                 .map(d -> mapToResponse(d, MSG_CONSULTA_EXITOSA))
@@ -99,8 +102,8 @@ public class DomicilioServiceImpl implements DomicilioService {
 
     @Override
     @Transactional
-    public GenericResponse actualizarDomicilio(Integer id, DomicilioRequest request) {
-        GenericResponse response = new GenericResponse();
+    public GenericResponse<Void> actualizarDomicilio(Integer id, DomicilioRequest request) {
+        GenericResponse<Void> response = new GenericResponse<>();
         Domicilio domicilio = domicilioRepository.findById(id).orElse(null);
 
         if (domicilio == null) {
@@ -147,8 +150,8 @@ public class DomicilioServiceImpl implements DomicilioService {
 
     @Override
     @Transactional
-    public GenericResponse eliminarDomicilio(Integer id) {
-        GenericResponse response = new GenericResponse();
+    public GenericResponse<Void> eliminarDomicilio(Integer id) {
+        GenericResponse<Void> response = new GenericResponse<>();
         if (!domicilioRepository.existsById(id)) {
             response.setEstatus(RESP_ERROR);
             response.setMensaje(MSG_DOMICILIO_NO_ENCONTRADO);

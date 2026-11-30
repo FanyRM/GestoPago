@@ -41,12 +41,12 @@ public class DomicilioController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<GenericResponse> actualizarDomicilio(@PathVariable Integer id, @Valid @RequestBody DomicilioRequest request) {
+    public ResponseEntity<GenericResponse<Void>> actualizarDomicilio(@PathVariable Integer id, @Valid @RequestBody DomicilioRequest request) {
         return ResponseEntity.ok(domicilioService.actualizarDomicilio(id, request));
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<GenericResponse> eliminarDomicilio(@PathVariable Integer id) {
+    public ResponseEntity<GenericResponse<Void>> eliminarDomicilio(@PathVariable Integer id) {
         return ResponseEntity.ok(domicilioService.eliminarDomicilio(id));
     }
 }

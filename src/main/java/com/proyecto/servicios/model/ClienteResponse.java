@@ -25,9 +25,9 @@ public class ClienteResponse {
     private Character sexo;
     private String correoElectronico;
     private Integer ladaMovil;
-    private Integer telefonoMovil;
+    private Long telefonoMovil;
     private Integer ladaAlternativo;
-    private Integer telefonoAlternativo;
+    private Long telefonoAlternativo;
     private String empresa;
     private BigDecimal ingresoMensual;
     private Boolean activo;

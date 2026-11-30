@@ -1,7 +1,5 @@
 package com.proyecto.servicios.service.Impl;
 
-import com.proyecto.servicios.entity.sf.Cliente;
-import com.proyecto.servicios.entity.sf.Cuenta;
 import com.proyecto.servicios.entity.gestopago.EstatusTransaccion;
 import com.proyecto.servicios.entity.gestopago.TransaccionServicio;
 import com.proyecto.servicios.entity.seguridad.Usuario;
@@ -19,14 +17,19 @@ import com.proyecto.servicios.model.gestopago.sendtx.HistorialCompraResponse;
 import com.proyecto.servicios.model.gestopago.sendtx.PagoServicioResponse;
 import com.proyecto.servicios.model.gestopago.sendtx.SendTx;
 import com.proyecto.servicios.model.gestopago.sendtx.SendTxRequest;
+import com.proyecto.servicios.model.gestopago.sendtx.TicketPagoResponse;
 import com.proyecto.servicios.repositorys.gestopago.TransaccionServicioRepository;
 import com.proyecto.servicios.repositorys.sf.CuentaRepository;
 import com.proyecto.servicios.security.AuthenticatedUserService;
+import com.proyecto.servicios.security.LogSanitizer;
 import com.proyecto.servicios.service.CatalogoProductoService;
+import com.proyecto.servicios.service.EmailService;
 import com.proyecto.servicios.service.GestoPagoSendTxService;
 import com.proyecto.servicios.service.PagoServicioService;
+import com.proyecto.servicios.util.LogoServicioResolver;
 import jakarta.persistence.criteria.Predicate;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -35,6 +38,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -70,6 +75,8 @@ public class PagoServicioServiceImpl implements PagoServicioService {
     private final TransaccionServicioRepository transaccionRepository;
     private final CuentaRepository cuentaRepository;
     private final AuthenticatedUserService authenticatedUserService;
+    private PasswordEncoder passwordEncoder;
+    private EmailService emailService;
 
     @Value("${gestopago.tx.unidad:GPS83-TPV-17}")
     private String unidadDistribuidor;
@@ -104,6 +111,16 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         this.authenticatedUserService = authenticatedUserService;
     }
 
+    @Autowired(required = false)
+    public void setPasswordEncoder(PasswordEncoder passwordEncoder) {
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Autowired(required = false)
+    public void setEmailService(EmailService emailService) {
+        this.emailService = emailService;
+    }
+
     @Override
     public PagoServicioResponse procesarPagoServicio(SendTxRequest request, String headerIdempotencyKey) {
         Usuario usuarioAutenticado = authenticatedUserService.obtenerUsuarioAutenticadoActivo();
@@ -111,11 +128,17 @@ public class PagoServicioServiceImpl implements PagoServicioService {
             throw new AccessDeniedException("Solo un cliente con cuenta de ahorro puede realizar compras de servicios.");
         }
         com.proyecto.servicios.entity.sf.Cliente cliente = validarYObtenerClienteActivo(usuarioAutenticado);
-
         String numeroCuenta = resolverNumeroCuentaAhorro(request.getNumeroCuenta(), cliente.getId());
         String claveIdempotencia = resolverYValidarClaveIdempotencia(request.getClaveIdempotencia(), headerIdempotencyKey);
         boolean tieneClaveExplicita = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
                 || (request.getClaveIdempotencia() != null && !request.getClaveIdempotencia().isBlank());
+
+        try {
+            validarPinTransaccionalSiConfigurado(usuarioAutenticado, request.getPinTransaccional());
+        } catch (BadCredentialsException ex) {
+            registrarRechazoPrevioSilencioso(numeroCuenta, claveIdempotencia, null, request, "PIN_INVALIDO", ex.getMessage());
+            throw ex;
+        }
 
         // Evaluacion temprana de idempotencia si el cliente envio clave explicita
         if (tieneClaveExplicita) {
@@ -129,22 +152,38 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         ProductoXml productoCatalogo = catalogoProductoService.validarYObtenerProducto(
                 request.getIdServicio(), request.getIdProducto());
 
-        validarMontoContraCatalogo(request.getMontoPago(), productoCatalogo);
-        String telefonoEfectivo = validarYResolverTelefono(request.getTelefono(), productoCatalogo, cliente);
-        String referenciaEfectiva = validarYResolverReferencia(request.getReferencia(), productoCatalogo);
+        String telefonoEfectivo;
+        String referenciaEfectiva;
+        try {
+            validarMontoContraCatalogo(request.getMontoPago(), productoCatalogo);
+            telefonoEfectivo = validarYResolverTelefono(request.getTelefono(), productoCatalogo, cliente);
+            referenciaEfectiva = validarYResolverReferencia(request.getReferencia(), productoCatalogo);
+        } catch (ReglaNegocioException ex) {
+            registrarRechazoPrevioSilencioso(numeroCuenta, claveIdempotencia, productoCatalogo, request, "REGLA_NEGOCIO", ex.getMessage());
+            throw ex;
+        }
 
         // Fase 1: Reserva / debito preventivo con bloqueo pesimista en base de datos
-        TransaccionServicio tx = persistenceService.reservarYDebitarSaldo(
-                cliente.getId(),
-                numeroCuenta,
-                claveIdempotencia,
-                productoCatalogo,
-                request.getIdServicio(),
-                request.getIdProducto(),
-                request.getMontoPago(),
-                telefonoEfectivo,
-                referenciaEfectiva
-        );
+        TransaccionServicio tx;
+        try {
+            tx = persistenceService.reservarYDebitarSaldo(
+                    cliente.getId(),
+                    numeroCuenta,
+                    claveIdempotencia,
+                    productoCatalogo,
+                    request.getIdServicio(),
+                    request.getIdProducto(),
+                    request.getMontoPago(),
+                    telefonoEfectivo,
+                    referenciaEfectiva
+            );
+        } catch (com.proyecto.servicios.exception.SaldoInsuficienteException ex) {
+            registrarRechazoPrevioSilencioso(numeroCuenta, claveIdempotencia, productoCatalogo, request, "SALDO_INSUFICIENTE", ex.getMessage());
+            throw ex;
+        } catch (com.proyecto.servicios.exception.CuentaNoOperativaException ex) {
+            registrarRechazoPrevioSilencioso(numeroCuenta, claveIdempotencia, productoCatalogo, request, "CUENTA_INACTIVA", ex.getMessage());
+            throw ex;
+        }
 
         // Fase 2: Envio hacia GestoPago sendTx.do (fuera de la transaccion de BD)
         SendTx payloadProveedor = construirPayloadProveedor(tx);
@@ -152,13 +191,14 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         try {
             resultadoProveedor = gestoPagoSendTxService.ejecutarTransaccion(payloadProveedor);
         } catch (ProveedorExternoException ex) {
+            String motivoConexion = GestoPagoSendTxServiceImpl.normalizarMotivoRechazoProveedor(ex.getMessage());
             persistenceService.reversarCargo(
                     tx.getId(),
                     EstatusTransaccion.RECHAZADA,
-                    "FALLO_PREVIO",
-                    ex.getMessage()
+                    "CONEXION_SERVIDOR",
+                    motivoConexion
             );
-            throw ex;
+            throw new ProveedorExternoException(motivoConexion + ". El saldo de su cuenta no fue afectado.");
         }
 
         // Fase 3: Tratamiento del resultado y conciliacion ante estados indeterminados
@@ -177,6 +217,20 @@ public class PagoServicioServiceImpl implements PagoServicioService {
 
         validarAccesoTransaccion(usuario, tx);
         return aPagoServicioResponse(tx, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TicketPagoResponse generarTicketPorUpc(String upc) {
+        if (upc == null || !PATTERN_UPC.matcher(upc.trim()).matches()) {
+            throw new ReglaNegocioException("El folio UPC proporcionado no tiene un formato valido.");
+        }
+        Usuario usuario = authenticatedUserService.obtenerUsuarioAutenticadoActivo();
+        TransaccionServicio tx = transaccionRepository.findByUpc(upc.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("No se encontro ninguna transaccion con folio UPC: " + upc));
+
+        validarAccesoTransaccion(usuario, tx);
+        return construirTicketPago(tx);
     }
 
     @Override
@@ -343,19 +397,21 @@ public class PagoServicioServiceImpl implements PagoServicioService {
 
         if (resultado.getEstado() == EstadoProveedor.APROBADA) {
             TransaccionServicio confirmada = persistenceService.confirmarExito(tx.getId(), resultado);
+            notificarTicketPorCorreo(confirmada);
             return aPagoServicioResponse(confirmada, false);
         }
 
         if (resultado.getEstado() == EstadoProveedor.RECHAZADA_PROVEEDOR) {
+            String motivoLimpio = GestoPagoSendTxServiceImpl.normalizarMotivoRechazoProveedor(resultado.getMensaje());
             persistenceService.reversarCargo(
                     tx.getId(),
                     EstatusTransaccion.RECHAZADA,
                     resultado.getCodigo(),
-                    resultado.getMensaje()
+                    motivoLimpio
             );
             throw new OperacionRechazadaProveedorException(
-                    "Operacion rechazada por el proveedor de servicios: " + resultado.getMensaje()
-                            + ". El saldo de su cuenta fue restituido integramente.");
+                    "Operación rechazada: " + motivoLimpio
+                            + ". El saldo de su cuenta fue restituido íntegramente.");
         }
 
         // Caso TIMEOUT o estado indeterminado: NO reintentar sendTx.do ni asumir que fallo
@@ -418,9 +474,13 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         }
 
         BigDecimal precioCatalogo = parsearPrecioCatalogo(producto.getPrecio());
+        boolean esPagoServicioMontoAbierto = "2".equals(producto.getTipoFront());
 
-        // Si el producto en el catalogo tiene un precio fijo (> 0), exigir coincidencia exacta
-        if (precioCatalogo.compareTo(BigDecimal.ZERO) > 0) {
+        // Segun documentacion oficial de GestoPago (getProductList.do):
+        // En tipoFront=1 el atributo "precio" representa el precio final fijo del producto.
+        // En tipoFront=2 (pago de servicios con referencia) el atributo "precio" representa la comision de la transaccion,
+        // por lo que el monto a pagar del recibo es variable dentro del rango operativo permitido.
+        if (!esPagoServicioMontoAbierto && precioCatalogo.compareTo(BigDecimal.ZERO) > 0) {
             if (montoSolicitado.compareTo(precioCatalogo) != 0) {
                 throw new ReglaNegocioException(
                         "El monto solicitado ($" + montoSolicitado.setScale(2, RoundingMode.HALF_UP)
@@ -431,7 +491,7 @@ public class PagoServicioServiceImpl implements PagoServicioService {
             return;
         }
 
-        // Producto de monto abierto/variable (ej. pago de servicios con precio 0 en catalogo)
+        // Producto de monto abierto/variable (tipoFront=2 o precio 0 en catalogo)
         if (montoSolicitado.compareTo(montoMinimoPermitido) < 0
                 || montoSolicitado.compareTo(montoMaximoPermitido) > 0) {
             throw new ReglaNegocioException(
@@ -455,17 +515,31 @@ public class PagoServicioServiceImpl implements PagoServicioService {
 
     private String validarYResolverTelefono(String telefonoRequest, ProductoXml producto, com.proyecto.servicios.entity.sf.Cliente cliente) {
         boolean esPagoServicioConReferencia = "2".equals(producto.getTipoFront());
+        boolean esPinRedimible = "10".equals(producto.getIdCatTipoServicio())
+                || "11".equals(producto.getIdCatTipoServicio());
+
         if (telefonoRequest == null || telefonoRequest.isBlank()) {
-            if (esPagoServicioConReferencia && cliente != null && cliente.getTelefonoMovil() != null) {
-                String telCliente = String.valueOf(cliente.getTelefonoMovil()).trim();
-                if (TELEFONO_10_DIGITOS.matcher(telCliente).matches()) {
-                    return telCliente;
+            if (esPinRedimible) {
+                // Regla oficial GestoPago sendTx.do para idCatTipoServicio 10 y 11 (Prepago / Entretenimiento)
+                return "#1111111111";
+            }
+            if (esPagoServicioConReferencia) {
+                if (cliente != null && cliente.getTelefonoMovil() != null) {
+                    String telCliente = String.valueOf(cliente.getTelefonoMovil()).trim();
+                    if (TELEFONO_10_DIGITOS.matcher(telCliente).matches()) {
+                        return telCliente;
+                    }
                 }
+                // Regla oficial GestoPago sendTx.do para tipoFront=2: valor fijo "1111111111"
+                return "1111111111";
             }
             throw new ReglaNegocioException("El numero telefonico de 10 digitos es obligatorio para este producto.");
         }
 
         String limpio = telefonoRequest.trim();
+        if (esPinRedimible && "#1111111111".equals(limpio)) {
+            return limpio;
+        }
         if (!esPagoServicioConReferencia && !TELEFONO_10_DIGITOS.matcher(limpio).matches()) {
             throw new ReglaNegocioException("Para recargas telefonicas el numero destino debe tener exactamente 10 digitos.");
         }
@@ -620,7 +694,9 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                 .estatus(tx.getEstatus())
                 .folioProveedor(tx.getFolioProveedor())
                 .numAutorizacion(tx.getNumAutorizacion())
-                .mensaje(tx.getMensajeProveedor())
+                .mensaje(tx.getEstatus() == EstatusTransaccion.RECHAZADA
+                        ? GestoPagoSendTxServiceImpl.normalizarMotivoRechazoProveedor(tx.getMensajeProveedor())
+                        : tx.getMensajeProveedor())
                 .fechaOperacion(tx.getFechaCreacion())
                 .respuestaIdempotente(idempotente ? Boolean.TRUE : null)
                 .build();
@@ -643,8 +719,109 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                 .estatus(tx.getEstatus())
                 .folioProveedor(tx.getFolioProveedor())
                 .numAutorizacion(tx.getNumAutorizacion())
-                .mensaje(tx.getMensajeProveedor())
+                .mensaje(tx.getEstatus() == EstatusTransaccion.RECHAZADA
+                        ? GestoPagoSendTxServiceImpl.normalizarMotivoRechazoProveedor(tx.getMensajeProveedor())
+                        : tx.getMensajeProveedor())
                 .fechaOperacion(tx.getFechaCreacion())
+                .build();
+    }
+
+    private void validarPinTransaccionalSiConfigurado(Usuario usuario, String pinIngresado) {
+        if (!usuario.tienePinConfigurado()) {
+            return;
+        }
+        if (pinIngresado == null || pinIngresado.isBlank()) {
+            throw new BadCredentialsException("Esta cuenta requiere su PIN transaccional de 4 digitos para autorizar el pago.");
+        }
+        if (passwordEncoder != null && !passwordEncoder.matches(pinIngresado.trim(), usuario.getPinTransaccionalHash())) {
+            throw new BadCredentialsException("El PIN transaccional proporcionado es incorrecto.");
+        }
+    }
+
+    private void notificarTicketPorCorreo(TransaccionServicio tx) {
+        if (emailService == null || tx == null || tx.getCliente() == null) {
+            return;
+        }
+        String correo = tx.getCliente().getCorreoElectronico();
+        if (correo != null && !correo.isBlank()) {
+            emailService.enviarComprobantePago(correo, construirTicketPago(tx));
+        }
+    }
+
+    private void registrarRechazoPrevioSilencioso(
+            String numeroCuenta,
+            String claveIdempotencia,
+            ProductoXml producto,
+            SendTxRequest request,
+            String codigoRechazo,
+            String motivo) {
+        try {
+            persistenceService.registrarRechazoSinCargo(
+                    numeroCuenta,
+                    claveIdempotencia,
+                    producto,
+                    request.getIdServicio(),
+                    request.getIdProducto(),
+                    request.getMontoPago(),
+                    request.getTelefono(),
+                    request.getReferencia(),
+                    codigoRechazo,
+                    motivo
+            );
+        } catch (Exception ex) {
+            log.debug("No se pudo persistir rechazo previo en BD: {}", ex.getMessage());
+        }
+    }
+
+    private TicketPagoResponse construirTicketPago(TransaccionServicio tx) {
+        EstatusTransaccion est = tx.getEstatus() != null ? tx.getEstatus() : EstatusTransaccion.EN_PROCESO;
+        String titulo = switch (est) {
+            case EXITOSA -> "COMPROBANTE OFICIAL DE PAGO";
+            case RECHAZADA -> "COMPROBANTE DE PAGO RECHAZADO";
+            case REVERSADA -> "COMPROBANTE DE CARGO REVERSADO";
+            case PENDIENTE_CONCILIACION, EN_PROCESO -> "COMPROBANTE DE PAGO EN PROCESO";
+        };
+        String estatusDesc = switch (est) {
+            case EXITOSA -> "PAGADO / APROBADO";
+            case RECHAZADA -> "RECHAZADA";
+            case REVERSADA -> "REVERSADA";
+            case PENDIENTE_CONCILIACION -> "EN CONCILIACIÓN";
+            case EN_PROCESO -> "EN PROCESO";
+        };
+        String leyenda = switch (est) {
+            case EXITOSA -> "Transacción procesada y liquidada a través de GestoPago. Conserve este comprobante para cualquier aclaración.";
+            case RECHAZADA -> (tx.getMensajeProveedor() != null && !tx.getMensajeProveedor().isBlank())
+                    ? "Motivo de rechazo: " + GestoPagoSendTxServiceImpl.normalizarMotivoRechazoProveedor(tx.getMensajeProveedor())
+                            + ". El saldo de su cuenta fue restituido íntegramente."
+                    : "La operación fue rechazada por el proveedor. El saldo de su cuenta fue restituido íntegramente.";
+            case REVERSADA -> "La operación no fue aplicada por el proveedor tras conciliación y el saldo fue restituido a su cuenta.";
+            case PENDIENTE_CONCILIACION, EN_PROCESO -> "La transacción se encuentra en validación con el proveedor externo.";
+        };
+        String refOTel = (tx.getReferencia() != null && !tx.getReferencia().isBlank())
+                ? tx.getReferencia()
+                : tx.getTelefono();
+
+        return TicketPagoResponse.builder()
+                .titulo(titulo)
+                .folio(tx.getId())
+                .upc(tx.getUpc())
+                .numeroAutorizacion(tx.getNumAutorizacion() != null ? tx.getNumAutorizacion() : "N/A")
+                .folioProveedor(tx.getFolioProveedor() != null ? tx.getFolioProveedor() : "N/A")
+                .idServicio(tx.getIdServicio())
+                .nombreServicio(tx.getNombreServicio())
+                .idProducto(tx.getIdProducto())
+                .nombreProducto(tx.getNombreProducto())
+                .telefono(tx.getTelefono())
+                .referencia(tx.getReferencia())
+                .referenciaOTelefono(refOTel)
+                .monto(tx.getMonto())
+                .numeroCuenta(LogSanitizer.maskAccount(tx.getNumeroCuenta()))
+                .fechaOperacion(tx.getFechaCreacion())
+                .estatus(est)
+                .estatusDescripcion(estatusDesc)
+                .leyenda(leyenda)
+                .emisor("GestoPago Bank - Red Digital")
+                .logoUrl(LogoServicioResolver.resolverLogoPath(tx.getIdServicio()))
                 .build();
     }
 }

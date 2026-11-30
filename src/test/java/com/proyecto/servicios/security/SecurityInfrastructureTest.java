@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -102,14 +102,14 @@ class SecurityInfrastructureTest {
     void globalExceptionHandler_retorna423Y429ConRetryAfter() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
-        ResponseEntity<GenericResponse> locked = handler.handleCuentaBloqueada(
+        ResponseEntity<GenericResponse<Void>> locked = handler.handleCuentaBloqueada(
                 new CuentaBloqueadaException("Cuenta bloqueada temporalmente"));
         assertEquals(HttpStatus.LOCKED, locked.getStatusCode());
         assertNotNull(locked.getBody());
         assertEquals(423, locked.getBody().getCodigo());
         assertEquals("Cuenta bloqueada temporalmente", locked.getBody().getMensaje());
 
-        ResponseEntity<GenericResponse> rateLimited = handler.handleRateLimitExceeded(
+        ResponseEntity<GenericResponse<Void>> rateLimited = handler.handleRateLimitExceeded(
                 new RateLimitExceededException("Demasiados intentos", 42L));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, rateLimited.getStatusCode());
         assertEquals("42", rateLimited.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
@@ -148,9 +148,9 @@ class SecurityInfrastructureTest {
     class WebSecurityFilterChainTests {
 
         @Autowired private MockMvc mockMvc;
-        @MockBean private PagoServicioService pagoServicioService;
-        @MockBean private JwtService jwtService;
-        @MockBean private UserDetailsService userDetailsService;
+        @MockitoBean private PagoServicioService pagoServicioService;
+        @MockitoBean private JwtService jwtService;
+        @MockitoBean private UserDetailsService userDetailsService;
 
         @Test
         @WithMockUser(username = "cliente@banco.com", roles = "CLIENTE")

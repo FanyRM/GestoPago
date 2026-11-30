@@ -58,6 +58,9 @@ public class MfaChallenge {
     @Column(name = "user_agent", length = 255)
     private String userAgent;
 
+    @Column(name = "otp_correo_hash", length = 64)
+    private String otpCorreoHash;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 
