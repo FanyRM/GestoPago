@@ -5,6 +5,16 @@ build/
 !**/src/test/**/build/
 .kotlin
 
+# Secretos y configuraciones locales (Backend y Frontend)
+**/application-local.properties
+.env
+*.env
+**/.env
+**/*.env
+**/.env.local.json
+**/.env.*.json
+!**/*.example.json
+
 ### IntelliJ IDEA ###
 .idea/modules.xml
 .idea/jarRepositories.xml
