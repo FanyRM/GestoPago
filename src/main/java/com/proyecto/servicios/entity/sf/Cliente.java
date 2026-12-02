@@ -10,7 +10,8 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "clientes", indexes = {
     @Index(name = "idx_cliente_curp", columnList = "curp", unique = true),
-    @Index(name = "idx_cliente_rfc", columnList = "rfc")
+    @Index(name = "idx_cliente_rfc", columnList = "rfc"),
+    @Index(name = "uq_clientes_telefono_movil", columnList = "lada_movil, telefono_movil", unique = true)
 })
 @Getter
 @Setter
@@ -107,6 +108,9 @@ public class Cliente {
 
     @Column(name = "activo", nullable = false)
     private Boolean activo = true;
+
+    @Column(name = "requiere_revision", nullable = false)
+    private Boolean requiereRevision = false;
 
     public boolean isActivo() {
         return Boolean.TRUE.equals(activo);

@@ -7,7 +7,11 @@ import org.mapstruct.Mapping;
 
 import java.util.List;
 
-@Mapper(componentModel = "spring", unmappedTargetPolicy = org.mapstruct.ReportingPolicy.IGNORE)
+@Mapper(
+        componentModel = "spring",
+        unmappedTargetPolicy = org.mapstruct.ReportingPolicy.IGNORE,
+        builder = @org.mapstruct.Builder(disableBuilder = true)
+)
 public interface UsuarioMapper {
 
     @Mapping(target = "clienteId", expression = "java(entity.getCliente() != null && entity.getCliente().getId() != null ? Long.valueOf(entity.getCliente().getId()) : null)")

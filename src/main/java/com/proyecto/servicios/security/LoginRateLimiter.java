@@ -26,6 +26,7 @@ public class LoginRateLimiter {
     private static final long MILLIS_PER_SECOND = 1_000L;
     private static final String PREFIX_IP = "ip:";
     private static final String PREFIX_MAIL = "mail:";
+    private static final String PREFIX_REGISTRATION_IP = "registration-ip:";
 
     private final ConcurrentHashMap<String, Deque<Instant>> intentosPorClave = new ConcurrentHashMap<>();
     private final AtomicInteger contadorOperaciones = new AtomicInteger(0);
@@ -36,6 +37,12 @@ public class LoginRateLimiter {
 
     @Value("${app.auth.rate-limit.window-seconds:60}")
     private long windowSeconds = DEFAULT_WINDOW_SECONDS;
+
+    @Value("${app.registration.rate-limit.max-attempts:15}")
+    private int registrationMaxAttempts = DEFAULT_MAX_ATTEMPTS;
+
+    @Value("${app.registration.rate-limit.window-seconds:60}")
+    private long registrationWindowSeconds = DEFAULT_WINDOW_SECONDS;
 
     @Autowired
     public LoginRateLimiter() {
@@ -67,11 +74,11 @@ public class LoginRateLimiter {
         limpiarSiCorresponde(corte);
 
         if (ipKey != null) {
-            registrarOExceder(ipKey, ahora, corte, limite, ventana);
+            registrarOExceder(ipKey, ahora, corte, limite, ventana, "Demasiados intentos de autenticacion.");
         }
         if (mailKey != null) {
             try {
-                registrarOExceder(mailKey, ahora, corte, limite, ventana);
+                registrarOExceder(mailKey, ahora, corte, limite, ventana, "Demasiados intentos de autenticacion.");
             } catch (RateLimitExceededException ex) {
                 if (ipKey != null) {
                     revertirIntento(ipKey, ahora, corte);
@@ -81,7 +88,27 @@ public class LoginRateLimiter {
         }
     }
 
-    private void registrarOExceder(String key, Instant ahora, Instant corte, int limite, long ventana) {
+    public void verificarYRegistrarSolicitudRegistro(String ipOrigen) {
+        String ipKey = construirClave(PREFIX_REGISTRATION_IP, ipOrigen);
+        if (ipKey == null) {
+            return;
+        }
+
+        int limite = Math.max(1, registrationMaxAttempts);
+        long ventana = Math.max(1L, registrationWindowSeconds);
+        Instant ahora = Instant.now(clock);
+        Instant corte = ahora.minusSeconds(ventana);
+        limpiarSiCorresponde(corte);
+        registrarOExceder(ipKey, ahora, corte, limite, ventana, "Demasiadas solicitudes de registro.");
+    }
+
+    private void registrarOExceder(
+            String key,
+            Instant ahora,
+            Instant corte,
+            int limite,
+            long ventana,
+            String mensajeBase) {
         AtomicLong retryAfterHolder = new AtomicLong(-1L);
         intentosPorClave.compute(key, (k, deque) -> {
             Deque<Instant> actual = deque != null ? deque : new ArrayDeque<>();
@@ -97,7 +124,7 @@ public class LoginRateLimiter {
         long retryAfter = retryAfterHolder.get();
         if (retryAfter > 0L) {
             throw new RateLimitExceededException(
-                    "Demasiados intentos de autenticacion. Intente nuevamente en " + retryAfter + " segundos.",
+                    mensajeBase + " Intente nuevamente en " + retryAfter + " segundos.",
                     retryAfter);
         }
     }

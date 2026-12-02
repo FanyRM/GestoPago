@@ -82,7 +82,7 @@ public class SecurityConfig {
                                 "/auth/logout")
                         .permitAll()
                         .requestMatchers("/auth/logout-all", "/auth/auditoria").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/clientes").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/clientes", "/clientes/verificar-disponibilidad").permitAll()
                         .requestMatchers(HttpMethod.GET, "/catalogos/**", "/api/catalogos/**").permitAll()
                         .requestMatchers("/catalogos/**", "/api/catalogos/**").hasRole("ADMIN")
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()

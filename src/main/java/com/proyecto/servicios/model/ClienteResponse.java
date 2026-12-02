@@ -31,6 +31,7 @@ public class ClienteResponse {
     private String empresa;
     private BigDecimal ingresoMensual;
     private Boolean activo;
+    private Boolean requiereRevision;
     private String numeroCuentaAsignada;
 
     // Domicilio

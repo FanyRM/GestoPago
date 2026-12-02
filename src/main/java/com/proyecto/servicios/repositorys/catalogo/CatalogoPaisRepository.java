@@ -10,4 +10,5 @@ public interface CatalogoPaisRepository extends JpaRepository<CatalogoPais, Inte
     List<CatalogoPais> findByActivoTrue();
     Optional<CatalogoPais> findByDescripcionIgnoreCase(String descripcion);
     Optional<CatalogoPais> findByNacionalidadIgnoreCase(String nacionalidad);
+    boolean existsByLadaAndActivoTrue(String lada);
 }

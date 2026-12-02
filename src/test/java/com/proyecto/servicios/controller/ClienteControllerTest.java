@@ -2,8 +2,8 @@ package com.proyecto.servicios.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proyecto.servicios.exception.ClienteNoEncontradoException;
-import com.proyecto.servicios.exception.CorreoDuplicadoException;
 import com.proyecto.servicios.exception.GlobalExceptionHandler;
+import com.proyecto.servicios.exception.RegistroDuplicadoException;
 import com.proyecto.servicios.model.*;
 import com.proyecto.servicios.service.IClienteService;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collections;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -56,14 +57,14 @@ class ClienteControllerTest {
         request.setApellidoMaterno("López");
         request.setFechaNacimiento(LocalDate.of(1990, 5, 10));
         request.setPassword("Segura123#");
-        request.setCurp("HELC900510HMCRSN01");
+        request.setCurp("HELC900510HMCRSN02");
         request.setRfc("HELC900510AB1");
         request.setSexo('H');
         request.setIdNacionalidad(1);
         request.setIdEstadoCivil(1);
         request.setCorreoElectronico("carlos@mail.com");
         request.setLadaMovil(521);
-        request.setTelefonoMovil("1234567890");
+        request.setTelefonoMovil("2468135790");
         request.setIdOcupacion(1);
         request.setIngresoMensual(new BigDecimal("25000.00"));
         request.setCalle("Av. Reforma");
@@ -77,7 +78,7 @@ class ClienteControllerTest {
         ClienteResponse response = ClienteResponse.builder()
                 .id(1)
                 .nombre("Carlos")
-                .curp("HELC900510HMCRSN01")
+                .curp("HELC900510HMCRSN02")
                 .rfc("HELC900510AB1")
                 .numeroCuentaAsignada("CTA1234567")
                 .activo(true)
@@ -89,9 +90,10 @@ class ClienteControllerTest {
                 .nacionalidad("Mexicana")
                 .build();
 
-        when(clienteService.registrarCliente(any(ClienteRequest.class))).thenReturn(response);
+        when(clienteService.registrarCliente(any(ClienteRequest.class), eq("registro-1"))).thenReturn(response);
 
         mockMvc.perform(post("/clientes")
+                        .header("Idempotency-Key", "registro-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -126,14 +128,14 @@ class ClienteControllerTest {
     @DisplayName("POST /clientes/consultar - Consulta con RequestBody devuelve 200 OK")
     void consultarClientes_conFiltros() throws Exception {
         ClienteConsultaRequest request = ClienteConsultaRequest.builder()
-                .curp("HELC900510HMCRSN01")
+                .curp("HELC900510HMCRSN02")
                 .pagina(0)
                 .tamano(10)
                 .build();
 
         ClienteResponse response = ClienteResponse.builder()
                 .id(1)
-                .curp("HELC900510HMCRSN01")
+                .curp("HELC900510HMCRSN02")
                 .build();
 
         when(clienteService.consultarClientes(any(ClienteConsultaRequest.class)))
@@ -199,14 +201,14 @@ class ClienteControllerTest {
         request.setApellidoMaterno("López");
         request.setFechaNacimiento(LocalDate.of(1990, 5, 10));
         request.setPassword("Segura123#");
-        request.setCurp("HELC900510HMCRSN01");
+        request.setCurp("HELC900510HMCRSN02");
         request.setRfc("HELC900510AB1");
         request.setSexo('H');
         request.setIdNacionalidad(1);
         request.setIdEstadoCivil(1);
         request.setCorreoElectronico("duplicado@mail.com");
         request.setLadaMovil(521);
-        request.setTelefonoMovil("1234567890");
+        request.setTelefonoMovil("2468135790");
         request.setIdOcupacion(1);
         request.setIngresoMensual(new BigDecimal("25000.00"));
         request.setCalle("Av. Reforma");
@@ -218,7 +220,9 @@ class ClienteControllerTest {
         request.setIdPais(1);
 
         when(clienteService.registrarCliente(any()))
-                .thenThrow(new CorreoDuplicadoException("Ya existe un cliente registrado con el mismo correo electrónico: duplicado@mail.com"));
+                .thenThrow(new RegistroDuplicadoException(
+                        "No fue posible registrar con la información proporcionada.",
+                        Map.of("correoElectronico", "El correo ya está asociado a un registro.")));
 
         mockMvc.perform(post("/clientes")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -226,7 +230,25 @@ class ClienteControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value(409))
                 .andExpect(jsonPath("$.estatus").value("ERROR"))
-                .andExpect(jsonPath("$.mensaje").value("Ya existe un cliente registrado con el mismo correo electrónico: duplicado@mail.com"));
+                .andExpect(jsonPath("$.errores.correoElectronico").value("El correo ya está asociado a un registro."));
+    }
+
+    @Test
+    @DisplayName("POST /clientes/verificar-disponibilidad devuelve el estado de correo y teléfono")
+    void verificarDisponibilidadRegistro_devuelveEstados() throws Exception {
+        ClienteDisponibilidadRequest request = new ClienteDisponibilidadRequest();
+        request.setCorreoElectronico("persona@example.com");
+        request.setLadaMovil(52);
+        request.setTelefonoMovil("5512345678");
+        when(clienteService.verificarDisponibilidadRegistro(any()))
+                .thenReturn(new ClienteDisponibilidadResponse(false, true));
+
+        mockMvc.perform(post("/clientes/verificar-disponibilidad")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.correoDisponible").value(false))
+                .andExpect(jsonPath("$.data.telefonoDisponible").value(true));
     }
 
     @Test
@@ -255,7 +277,7 @@ class ClienteControllerTest {
         ClienteResponse response = ClienteResponse.builder()
                 .id(1)
                 .nombre("Carlos")
-                .curp("HELC900510HMCRSN01")
+                .curp("HELC900510HMCRSN02")
                 .idPais(1)
                 .pais("México")
                 .codigoIsoPais("MEX")
@@ -309,14 +331,14 @@ class ClienteControllerTest {
         request.setApellidoMaterno("López");
         request.setFechaNacimiento(LocalDate.of(1990, 5, 10));
         request.setPassword("Segura123#");
-        request.setCurp("HELC900510HMCRSN01");
+        request.setCurp("HELC900510HMCRSN02");
         request.setRfc("HELC900510AB1");
         request.setSexo('H');
         request.setIdNacionalidad(1);
         request.setIdEstadoCivil(1);
         request.setCorreoElectronico("carlos1@mail.com");
         request.setLadaMovil(1); // 1 dígito numérico (ej. USA/Canadá)
-        request.setTelefonoMovil("1234567890");
+        request.setTelefonoMovil("2468135790");
         request.setIdOcupacion(1);
         request.setIngresoMensual(new BigDecimal("25000.00"));
         request.setCalle("Av. Reforma");
@@ -352,14 +374,14 @@ class ClienteControllerTest {
         request.setApellidoMaterno("López");
         request.setFechaNacimiento(LocalDate.of(1990, 5, 10));
         request.setPassword("Segura123#");
-        request.setCurp("HELC900510HMCRSN01");
+        request.setCurp("HELC900510HMCRSN02");
         request.setRfc("HELC900510AB1");
         request.setSexo('H');
         request.setIdNacionalidad(1);
         request.setIdEstadoCivil(1);
         request.setCorreoElectronico("carlos1@mail.com");
         request.setLadaMovil(1234); // Inválido: más de 3 dígitos
-        request.setTelefonoMovil("1234567890");
+        request.setTelefonoMovil("2468135790");
         request.setIdOcupacion(1);
         request.setIngresoMensual(new BigDecimal("25000.00"));
         request.setCalle("Av. Reforma");
@@ -390,14 +412,14 @@ class ClienteControllerTest {
         request.setApellidoMaterno("López");
         request.setFechaNacimiento(LocalDate.of(1990, 5, 10));
         request.setPassword("Segura123#");
-        request.setCurp("HELC900510HMCRSN01");
+        request.setCurp("HELC900510HMCRSN02");
         request.setRfc("HELC900510AB1");
         request.setSexo('H');
         request.setIdNacionalidad(1);
         request.setIdEstadoCivil(1);
         request.setCorreoElectronico("carlos1@mail.com");
         request.setLadaMovil(52);
-        request.setTelefonoMovil("1234567890");
+        request.setTelefonoMovil("2468135790");
         request.setIdOcupacion(1);
         request.setIngresoMensual(new BigDecimal("25000.00"));
         request.setCalle("Av. Reforma");

@@ -59,6 +59,17 @@ Para cumplir los estrictos requerimientos de consistencia financiera:
 4. **Sanitización de Datos**:
    * `LogSanitizer` enmascara patrones `Bearer`, passwords, claves criptográficas y números de cuenta (`****1234`) en todos los logs.
 
+### 6. Registro de clientes (`POST /clientes`)
+El registro valida en el servidor las reglas de formato, mayoría de edad, consistencia CURP/fecha/sexo y el dígito verificador de CURP. Correo, CURP y RFC se normalizan antes de comparar; los índices únicos también protegen esas claves y la combinación lada/teléfono móvil. Los conflictos devuelven `409` con errores por campo. Una discrepancia persona/nombre-fecha, iniciales CURP/RFC o ingreso atípico se marca con `requiereRevision`; no sustituye la revisión de cumplimiento.
+
+El endpoint acepta `Idempotency-Key` (máximo 128 caracteres) para repetir de forma segura una solicitud ya procesada. Se persiste la clave, la huella SHA-256 del payload y el cliente asociado en PostgreSQL. Reutilizar la clave con un payload diferente devuelve `409`. La cabecera es opcional para conservar compatibilidad con clientes existentes; la aplicación móvil ya la envía.
+
+La limitación de registros se aplica por IP y usa `REGISTRATION_RATE_LIMIT_MAX_ATTEMPTS` / `REGISTRATION_RATE_LIMIT_WINDOW_SECONDS` (por defecto 15 por 60 segundos). Actualmente el limiter es local al proceso, siguiendo el patrón existente de autenticación; despliegues con varias réplicas deben usar un store compartido para que el límite sea global. El validador de correo comprueba MX (y A/AAAA como fallback permitido por DNS); puede desactivarse en entornos sin DNS con `REGISTRATION_EMAIL_MX_VALIDATION_ENABLED=false`. Los dominios desechables se configuran con `REGISTRATION_BLOCKED_EMAIL_DOMAINS`.
+
+La migración `V10__registro_cliente_idempotencia_y_unicidad.sql` añade las restricciones e idempotencia. Antes de desplegarla en una base con datos reales, revisar y resolver duplicados ya existentes en correo normalizado, CURP, RFC o lada/teléfono móvil; la creación de los índices únicos fallará explícitamente si los hay.
+
+Quedan sujetas a integración/credenciales y flujo de producto: OTP de verificación de correo y SMS, consultas RENAPO/SAT, KYC/documentos y captcha/atestación de dispositivo. El registro actual no verifica la posesión del correo/teléfono ni bloquea al usuario hasta completar OTP. La cuenta de ahorro sí se crea como `PENDIENTE_REVISION`; esto no sustituye la activación del usuario. La comprobación MX solo confirma que el dominio puede recibir correo, no la posesión de la bandeja.
+
 ## Stack Tecnológico
 
 - **Java 17 / 21**

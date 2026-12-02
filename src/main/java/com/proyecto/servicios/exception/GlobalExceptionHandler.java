@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 @Slf4j
@@ -33,7 +35,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<GenericResponse<Map<String, String>>> manejarValidaciones(MethodArgumentNotValidException ex) {
         Map<String, String> errores = new HashMap<>();
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
-            errores.put(fieldError.getField(), fieldError.getDefaultMessage());
+            errores.put(campoRegistro(fieldError.getField()), fieldError.getDefaultMessage());
         }
 
         GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
@@ -50,7 +52,7 @@ public class GlobalExceptionHandler {
         if (ex.getConstraintViolations() != null) {
             for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
                 String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "parametro";
-                errores.put(path, violation.getMessage());
+                errores.put(campoRegistro(path), violation.getMessage());
             }
         }
         GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
@@ -151,6 +153,74 @@ public class GlobalExceptionHandler {
                 ex.getMessage()
         );
         return ResponseEntity.status(HttpStatus.CONFLICT).body(respuesta);
+    }
+
+    @ExceptionHandler(RegistroDuplicadoException.class)
+    public ResponseEntity<GenericResponse<Map<String, String>>> manejarDuplicadoDeRegistro(RegistroDuplicadoException ex) {
+        GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
+                HttpStatus.CONFLICT.value(),
+                ex.getMessage(),
+                ex.getErrores()
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(respuesta);
+    }
+
+    @ExceptionHandler(RegistroValidacionException.class)
+    public ResponseEntity<GenericResponse<Map<String, String>>> manejarValidacionDeRegistro(RegistroValidacionException ex) {
+        GenericResponse<Map<String, String>> respuesta = GenericResponse.error(
+                HttpStatus.BAD_REQUEST.value(),
+                ex.getMessage(),
+                ex.getErrores()
+        );
+        return ResponseEntity.badRequest().body(respuesta);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<GenericResponse<Object>> manejarConflictoDeIntegridad(DataIntegrityViolationException ex) {
+        log.warn("Conflicto de unicidad o integridad al persistir el recurso.");
+        String detalle = ex.getMostSpecificCause() != null
+                ? ex.getMostSpecificCause().getMessage()
+                : null;
+        Map<String, String> errores = erroresDeConstraint(detalle);
+        GenericResponse<Object> respuesta = errores.isEmpty()
+                ? GenericResponse.error(HttpStatus.CONFLICT.value(),
+                        "El registro entra en conflicto con información existente.")
+                : GenericResponse.error(HttpStatus.CONFLICT.value(),
+                        "No fue posible registrar con la información proporcionada.", errores);
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(respuesta);
+    }
+
+    private Map<String, String> erroresDeConstraint(String detalle) {
+        if (detalle == null) {
+            return Map.of();
+        }
+
+        String constraint = detalle.toLowerCase(Locale.ROOT);
+        if (constraint.contains("curp")) {
+            return Map.of("curp", "La CURP ya está asociada a un registro.");
+        }
+        if (constraint.contains("rfc")) {
+            return Map.of("rfc", "El RFC ya está asociado a un registro.");
+        }
+        if (constraint.contains("correo")) {
+            return Map.of("correoElectronico", "El correo ya está asociado a un registro.");
+        }
+        if (constraint.contains("telefono_movil")) {
+            return Map.of("telefonoMovil", "El teléfono móvil ya está asociado a un registro.");
+        }
+        return Map.of();
+    }
+
+    private String campoRegistro(String campo) {
+        return switch (campo) {
+            case "esMayorDeEdad" -> "fechaNacimiento";
+            case "sexoValido" -> "sexo";
+            case "curpDigitoValido", "curpConsistenteConDatos" -> "curp";
+            case "telefonoMovilConsistente" -> "telefonoMovil";
+            case "telefonoAlternativoConsistente" -> "telefonoAlternativo";
+            case "passwordIndependienteDeDatosPersonales", "passwordNoComun" -> "password";
+            default -> campo;
+        };
     }
 
     @ExceptionHandler(CuentaNoOperativaException.class)

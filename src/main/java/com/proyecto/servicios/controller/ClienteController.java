@@ -3,10 +3,13 @@ package com.proyecto.servicios.controller;
 import com.proyecto.servicios.model.ClienteActualizaRequest;
 import com.proyecto.servicios.model.ClienteBajaRequest;
 import com.proyecto.servicios.model.ClienteConsultaRequest;
+import com.proyecto.servicios.model.ClienteDisponibilidadRequest;
+import com.proyecto.servicios.model.ClienteDisponibilidadResponse;
 import com.proyecto.servicios.model.ClienteRequest;
 import com.proyecto.servicios.model.ClienteResponse;
 import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.model.PaginaResponse;
+import com.proyecto.servicios.exception.ReglaNegocioException;
 import com.proyecto.servicios.service.IClienteService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -25,11 +28,28 @@ public class ClienteController {
 
     @PostMapping
     public ResponseEntity<GenericResponse<ClienteResponse>> registrarCliente(
-            @Valid @RequestBody ClienteRequest request
+            @Valid @RequestBody ClienteRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
-        ClienteResponse cliente = clienteService.registrarCliente(request);
+        String key = idempotencyKey == null ? null : idempotencyKey.trim();
+        if (key != null && !key.matches("^[A-Za-z0-9._:-]{1,128}$")) {
+            throw new ReglaNegocioException("Idempotency-Key debe tener entre 1 y 128 caracteres válidos.");
+        }
+        ClienteResponse cliente = key == null
+                ? clienteService.registrarCliente(request)
+                : clienteService.registrarCliente(request, key);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(GenericResponse.exito(cliente, "Cliente registrado exitosamente"));
+    }
+
+    @PostMapping("/verificar-disponibilidad")
+    public ResponseEntity<GenericResponse<ClienteDisponibilidadResponse>> verificarDisponibilidadRegistro(
+            @Valid @RequestBody ClienteDisponibilidadRequest request
+    ) {
+        ClienteDisponibilidadResponse disponibilidad =
+                clienteService.verificarDisponibilidadRegistro(request);
+        return ResponseEntity.ok(
+                GenericResponse.exito(disponibilidad, "Disponibilidad verificada"));
     }
 
     @PostMapping({"/consultar", "/buscar"})

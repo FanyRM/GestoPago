@@ -164,6 +164,26 @@ class LoginRateLimiterTest {
         }
     }
 
+    @Test
+    @DisplayName("Limita registros por IP con ventana propia, separada del login")
+    void registroUsaLimiteConfiguradoIndependiente() {
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
+            ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("registration-props", Map.of(
+                    "app.auth.rate-limit.max-attempts", "3",
+                    "app.registration.rate-limit.max-attempts", "1",
+                    "app.registration.rate-limit.window-seconds", "30"
+            )));
+            ctx.register(LoginRateLimiter.class);
+            ctx.refresh();
+
+            LoginRateLimiter limiter = ctx.getBean(LoginRateLimiter.class);
+            limiter.verificarYRegistrarSolicitudRegistro("192.0.2.10");
+            assertThrows(RateLimitExceededException.class,
+                    () -> limiter.verificarYRegistrarSolicitudRegistro("192.0.2.10"));
+            assertDoesNotThrow(() -> limiter.verificarYRegistrarIntento("192.0.2.10", null));
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private final AtomicReference<Instant> current;
 
